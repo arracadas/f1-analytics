@@ -1,0 +1,14 @@
+# Model manifest for the f1_analytics database.
+# Each model is a standalone SQL file under sql/<stage>/ and records its
+# dependencies, materialization, and target stage here.
+database: f1_analytics
+
+# Example entry once models are authored:
+# models:
+#   - name: stg_races
+#     stage: staging
+#     file: sql/staging/stg_races.sql
+#     materialization: table
+#     depends_on:
+#       - raw.races
+models: []

@@ -1,0 +1,6 @@
+# Local environment — never commit secrets, tokens, or keys
+.env
+
+__pycache__/
+*.py[cod]
+.DS_Store

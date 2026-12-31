@@ -1,0 +1,8 @@
+flowchart TD
+    api[f1api.dev API]:::extract --> fetch[Flight f1_ingest: fetch endpoints]:::extract
+    fetch --> land[Write f1_analytics.raw]:::load
+    land --> stage[Run staging models]:::transform
+    stage --> marts[Build analytics marts]:::transform
+    marts --> verify{Validate row counts}:::check
+    verify -->|ok| dive[Serve Dive f1_analytics_dive]:::load
+    verify -->|mismatch| fail[Stop and rollback]
