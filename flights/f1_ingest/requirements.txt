@@ -1,4 +1,5 @@
-# Pinned per the MotherDuck Flight authoring guide.
-# duckdb must match the MotherDuck-supported version published at
-# https://api.motherduck.com/latest_supported_duckdb_version.txt (2.0.1 at scaffold time)
+# Pinned per the MotherDuck Flight guide (get_flight_guide):
+# duckdb at the MotherDuck-supported version published at
+# https://api.motherduck.com/latest_supported_duckdb_version.txt (2.0.1)
 duckdb==2.0.1
+requests==2.32.3

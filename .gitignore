@@ -1,6 +1,9 @@
 # Local environment — never commit secrets, tokens, or keys
 .env
 
+# Generated from flight.py for `motherduck flight push` (the CLI requires main.py)
+flights/*/main.py
+
 __pycache__/
 *.py[cod]
 .DS_Store
