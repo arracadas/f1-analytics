@@ -1,6 +1,7 @@
 flowchart TD
     config[Read config and connect to MotherDuck]:::step --> lists[Fetch drivers, teams, drivers-championship]:::extract
-    lists --> schedule[Fetch full season schedule]:::extract
+    lists --> cstandings[Fetch constructors-championship]:::extract
+    cstandings --> schedule[Fetch full season schedule]:::extract
     schedule --> races[Fetch per-round race results]:::extract
     races --> load[Replace season partition in f1_analytics.raw]:::load
     load --> verify{Row counts > 0}:::check

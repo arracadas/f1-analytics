@@ -33,41 +33,51 @@ MAX_ATTEMPTS = 6  # retries on HTTP 429 (rate limit: 100 requests / 10 min / IP)
 IDENTIFIER_RE = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 SEASON_RE = re.compile(r"[0-9]{4}")
 
-TABLES = ("drivers", "teams", "driver_standings", "race_schedule", "race_results")
+TABLES = ("drivers", "teams", "driver_standings", "constructors_standings", "race_schedule", "race_results")
 
 # One bulk SELECT body per raw table, reading the staged response JSON under
 # /tmp. {g} is the constant stage dir. The season value is always bound as a
 # ? parameter by the caller; the bootstrap CTAS adds a NULL season column.
+# sample_size=-1 makes type detection scan every staged file, so mixed-type
+# fields (e.g. race position 1 vs "Accident") unify instead of failing the load.
 BODIES = {
     "drivers": (
         "SELECT d.* FROM ("
         "  SELECT unnest(drivers) AS d"
-        "  FROM read_json_auto('{g}/drivers/*.json', union_by_name=true)"
+        "  FROM read_json_auto('{g}/drivers/*.json', union_by_name=true, sample_size=-1)"
         ")"
     ),
     "teams": (
         "SELECT t.* FROM ("
         "  SELECT unnest(teams) AS t"
-        "  FROM read_json_auto('{g}/teams/*.json', union_by_name=true)"
+        "  FROM read_json_auto('{g}/teams/*.json', union_by_name=true, sample_size=-1)"
         ")"
     ),
     "driver_standings": (
         "SELECT s.* FROM ("
         "  SELECT unnest(drivers_championship) AS s"
-        "  FROM read_json_auto('{g}/drivers_championship/*.json', union_by_name=true)"
+        "  FROM read_json_auto('{g}/drivers_championship/*.json', union_by_name=true, sample_size=-1)"
+        ")"
+    ),
+    "constructors_standings": (
+        "SELECT s.* FROM ("
+        "  SELECT unnest(constructors_championship) AS s"
+        "  FROM read_json_auto('{g}/constructors_championship/*.json', union_by_name=true, sample_size=-1)"
         ")"
     ),
     "race_schedule": (
         "SELECT r.* FROM ("
         "  SELECT unnest(races) AS r"
-        "  FROM read_json_auto('{g}/schedule/*.json', union_by_name=true)"
+        "  FROM read_json_auto('{g}/schedule/*.json', union_by_name=true, sample_size=-1)"
         ")"
     ),
     "race_results": (
-        "SELECT race_id, \"round\", res.* FROM ("
+        # one row per classified result; the payload is kept as JSON because
+        # fields like position mix INT and string values ("Accident") across seasons
+        "SELECT race_id, \"round\", to_json(res) AS result FROM ("
         "  SELECT j.races.raceId AS race_id, j.races.\"round\" AS \"round\","
         "         unnest(j.races.results) AS res"
-        "  FROM read_json_auto('{g}/race/*.json', union_by_name=true) j"
+        "  FROM read_json_auto('{g}/race/*.json', union_by_name=true, sample_size=-1) j"
         ")"
     ),
 }
@@ -208,6 +218,10 @@ def main():
         fetch_paginated(session, base_url, f"{season}/teams", "teams", "teams")
         fetch_paginated(session, base_url, f"{season}/drivers-championship", "drivers_championship", "drivers_championship")
         mark("lists", "ok")
+
+        mark("cstandings", "running")
+        fetch_paginated(session, base_url, f"{season}/constructors-championship", "constructors_championship", "constructors_championship")
+        mark("cstandings", "ok")
 
         mark("schedule", "running")
         schedule = fetch_paginated(session, base_url, season, "races", "schedule")
