@@ -83,10 +83,6 @@ BODIES = {
 }
 
 
-def load_select(table: str, stage_glob: str) -> str:
-    return f"SELECT ?::INTEGER AS season, * FROM ({BODIES[table].format(g=stage_glob)})"
-
-
 def check_identifier(name: str) -> str:
     """Validate an identifier before it is interpolated into DDL."""
     if not IDENTIFIER_RE.fullmatch(name):
@@ -160,9 +156,6 @@ def fetch_paginated(session, base_url, path, key, stage_name, start_page=0):
         if offset >= total or not items:
             break
     return payloads
-
-
-
 
 
 def load_raw(con: duckdb.DuckDBPyConnection, season: str) -> dict:
