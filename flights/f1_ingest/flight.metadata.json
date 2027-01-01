@@ -1,7 +1,7 @@
 {
   "id": "cd4a4d66-9a5e-48e5-817c-67c529d9fb60",
   "name": "f1_ingest",
-  "version": 8,
+  "version": 9,
   "config": {
     "f1_base_url": "https://f1api.dev/api",
     "season": "2026"
