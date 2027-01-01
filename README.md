@@ -14,7 +14,7 @@ Formula 1 statistics and analytics on MotherDuck.
 6. **analytics** — `sql/analytics/`: final serving tables in `f1_analytics.analytics`, tracked in `model_manifest.yml`.
 7. **Dive** — `dives/f1_analytics_dive.tsx`: React Dive (default export) querying the analytics schema.
 
-The weekly Monday 06:00 UTC cron lives on `f1_transform`, so the scheduled run covers the whole pipeline. Run it on demand with `motherduck flight run flights/f1_transform`; backfill a season with `motherduck flight run flights/f1_ingest --config '{"season":"YYYY"}'`.
+The weekly Monday 06:00 UTC cron (`0 6 * 3-12 1`, UTC) lives on `f1_transform`, so a scheduled run covers the whole pipeline. It is metadata-only — toggle it in the MotherDuck console or with `update_flight(schedule_cron = ...)`; no redeploy. Currently **disabled** until the season starts in mid-March. Run on demand with `motherduck flight run flights/f1_transform`; backfill a season with `motherduck flight run flights/f1_ingest --config '{"season":"YYYY"}'`.
 
 ## Layout
 
