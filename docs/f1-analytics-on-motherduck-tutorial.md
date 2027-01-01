@@ -268,7 +268,7 @@ WHERE season = 2026 AND position = 1;
 | 0    | `motherduck-explore`      | `f1_analytics` database created and verified                                     |
 | 0b   | project scaffold           | Local git repo with flights/, sql/, dives/ structure                            |
 | 1    | `motherduck-create-flight` | `f1_ingest` Flight (incl. constructors' championship) deployed, run, logs verified |
-| 2    | `motherduck-create-flight` | Cron schedule enabled after validation                                          |
+| 2    | `motherduck-create-flight` | Weekly cron ACTIVE on `f1_transform` (the pipeline entrypoint)                 |
 | 3    | `motherduck-model-data`   | raw → staging → analytics SQL files and tables                                   |
 | 4    | `motherduck-create-flight` | `f1_transform` Flight chained after `f1_ingest`; weekly cron moved to it        |
 | 5    | `motherduck-query`        | Serving queries validated (grain, row counts, joins)                              |
@@ -347,11 +347,11 @@ Run the Flight a second time and confirm counts are unchanged (idempotency proof
 
 ## Step 2. Schedule the refresh
 
-Only after Step 1 is validated:
+The weekly cron belongs on the pipeline entrypoint — `f1_transform` (created in Step 4), which chains `f1_ingest`, so one scheduled run covers ingest + models. Do this after Step 4; `f1_ingest` itself stays unscheduled and available on demand:
 
-> Set `schedule_cron` on `f1_ingest` to run weekly (Monday) during the season — e.g. `0 6 * 3-12 1` for Mondays 06:00 UTC, March–December. Use `update_flight(schedule_cron = ...)` per the Flight guide, and confirm the cron is UTC.
+> Set `schedule_cron` on `f1_transform` to run weekly (Monday) during the season — e.g. `0 6 * 3-12 1` for Mondays 06:00 UTC, March–December — with `update_flight(schedule_cron = ...)` per the Flight guide, and confirm the cron is UTC. Leave `f1_ingest` without a schedule.
 
-Standings and results change between race weekends; a weekly refresh is plenty, and on-demand runs remain available for any future one-off loads (e.g. a season backfill). Once Step 4 adds the transform Flight, move this cron onto `f1_transform` so the scheduled entrypoint runs the whole pipeline (ingest + models), not just the raw load.
+Standings and results change between race weekends; a weekly refresh is plenty, and on-demand runs remain available for any future one-off loads (e.g. a season backfill).
 
 **Refresh mode: partition replacement, not incremental append.** Each run reloads the whole configured season: delete that season's rows and re-insert them in one transaction. For F1 this beats incremental loading for two reasons: the data is tiny (hundreds of rows per season, so a full partition swap is instant), and F1 rows are *mutable*: race results get corrected, penalties reclassify finishers, and standings are recomputed wholesale. An append-only incremental load would miss updated rows and duplicate corrected ones. Partition replacement is both idempotent and correct by construction.
 
@@ -401,9 +401,9 @@ Prompt for Vibe CLI:
 > 2. Each run: connect with `duckdb.connect("md:f1_analytics?attach_mode=single")`, then trigger the upstream Flight with `MD_RUN_FLIGHT(flight_id := ?::UUID, config := map(['season'], [?]))` (omit `config` entirely when no season override is set) and poll `MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)` every ~10s until it reaches a terminal status. If the upstream run FAILED/CANCELLED or the poll times out, fail this run too. Only then `git clone --depth 1 --branch <ref>` the repo into `/tmp/` and execute `sql/staging/*.sql` then `sql/analytics/*.sql` (each sorted). Every model file is a transactional full rebuild, so the whole run is idempotent.
 > 3. Keep the `mark()` Flight Explainer helper (`@flight-run <step> <status>` lines) with steps config → upstream → clone → models → verify, and a verify step that asserts every `analytics` table is non-empty and prints per-table row counts.
 > 4. Deploy without a schedule, run once on demand, and show the logs.
-> 5. Move the weekly cron from `f1_ingest` to `f1_transform`: `update_flight(schedule_cron = "0 6 * 3-12 1")` on `f1_transform` and `update_flight(schedule_cron = "")` on `f1_ingest`, so there is exactly one scheduled entrypoint and it runs the full pipeline. Confirm the cron is UTC.
+> 5. Set the weekly cron on `f1_transform` — `update_flight(schedule_cron = "0 6 * 3-12 1")` — so there is exactly one scheduled entrypoint and it runs the full pipeline; `f1_ingest` keeps no schedule (on-demand only, e.g. for season backfills). Confirm the cron is UTC.
 
-**Validation:** the run logs show `@flight-run upstream ok ... upstream_status=SUCCEEDED` (the chained `f1_ingest` run), then one `models ok effect=model:sql/...` line per model file, then `verify ok` with row counts (e.g. `race_results` ≈ 1.9k rows across four seasons). `list_flights` shows the schedule ACTIVE on `f1_transform` and cleared on `f1_ingest`. Run it a second time and confirm the counts are unchanged.
+**Validation:** the run logs show `@flight-run upstream ok ... upstream_status=SUCCEEDED` (the chained `f1_ingest` run), then one `models ok effect=model:sql/...` line per model file, then `verify ok` with row counts (e.g. `race_results` ≈ 1.9k rows across four seasons). `list_flights` shows the schedule ACTIVE on `f1_transform` and no schedule on `f1_ingest`. Run it a second time and confirm the counts are unchanged.
 
 ---
 
