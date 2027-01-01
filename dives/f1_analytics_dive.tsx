@@ -124,18 +124,27 @@ export default function F1AnalyticsDive() {
 
   const driverStandings = useSQLQuery(`
     SELECT s.position, s.driver_name, s.team_name, s.points,
-           t.constructors_championships, t.drivers_championships
+           COALESCE(r.wins, 0) AS wins, COALESCE(r.podiums, 0) AS podiums
     FROM "f1_analytics"."analytics"."driver_standings" s
-    JOIN "f1_analytics"."analytics"."team_stats" t ON t.season = s.season AND t.team_id = s.team_id
+    LEFT JOIN (
+      SELECT season, driver_id,
+             COUNT(*) FILTER (WHERE position = 1) AS wins,
+             COUNT(*) FILTER (WHERE position <= 3) AS podiums
+      FROM "f1_analytics"."analytics"."race_results"
+      WHERE season = ${seasonId}
+      GROUP BY season, driver_id
+    ) r ON r.season = s.season AND r.driver_id = s.driver_id
     WHERE s.season = ${seasonId}
     ORDER BY s.position
   `);
 
   const teamStandings = useSQLQuery(`
-    SELECT position, team_id, team_name, points, wins
-    FROM "f1_analytics"."analytics"."team_standings"
-    WHERE season = ${seasonId}
-    ORDER BY position
+    SELECT ts.position, ts.team_id, ts.team_name, ts.points, ts.wins,
+           t.constructors_championships, t.drivers_championships
+    FROM "f1_analytics"."analytics"."team_standings" ts
+    JOIN "f1_analytics"."analytics"."team_stats" t ON t.season = ts.season AND t.team_id = ts.team_id
+    WHERE ts.season = ${seasonId}
+    ORDER BY ts.position
   `);
 
   const cumPoints = useSQLQuery(`
@@ -151,9 +160,9 @@ export default function F1AnalyticsDive() {
 
   // AI commentary (server-side prompt(); NULL when capped/disabled -> JS fallback).
   const seasonHighlights = useSQLQuery(`
-    WITH top5 AS MATERIALIZED (SELECT driver_id, driver_name, points AS final_points FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
+    WITH top5 AS MATERIALIZED (SELECT position, driver_id, driver_name, points AS final_points FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
     series AS MATERIALIZED (
-      SELECT rr."round", CAST(s.race_date AS VARCHAR) AS race_date, d.driver_name, d.final_points,
+      SELECT rr."round", CAST(s.race_date AS VARCHAR) AS race_date, d.driver_name,
              SUM(rr.points) OVER (PARTITION BY rr.driver_id ORDER BY rr."round") AS cum_points
       FROM "f1_analytics"."analytics"."race_results" rr
       JOIN top5 d ON d.driver_id = rr.driver_id
@@ -161,13 +170,16 @@ export default function F1AnalyticsDive() {
       WHERE rr.season = ${seasonId}
     )
     SELECT COALESCE(prompt(
-      'You are a Formula 1 commentator. Given this JSON array of rows {round, race_date, driver_name, final_points, cum_points} with cumulative race points by round for the top 5 drivers of the ${seasonId} season (final_points is the official season total), write a 2 to 3 sentence highlight reel: who led and whether they held it, who surged late, and who battled for the remaining podium spots. Use final_points for season totals. Plain text only, no markdown, no bullet points. JSON: '
-      || (SELECT to_json(LIST({"round": "round", "race_date": race_date, "driver_name": driver_name, "final_points": final_points, "cum_points": cum_points} ORDER BY "round", driver_name)) FROM series)
+      'You are a Formula 1 commentator. Input JSON has "standings" (official final championship table: position, driver_name, final_points) and "series" (rows {round, race_date, driver_name, cum_points} with cumulative RACE points by round; sprint points are not in race results, so cum_points ordering can differ from the official standings). Write a 2 to 3 sentence highlight reel of the ${seasonId} season. Rules: use "position" verbatim when naming P1, P2, P3 and never infer standings from points; use final_points for season totals. Plain text only, no markdown, no bullet points. JSON: '
+      || (SELECT to_json({
+           "standings": (SELECT LIST({"position": position, "driver_name": driver_name, "final_points": final_points} ORDER BY position) FROM top5),
+           "series": (SELECT LIST({"round": "round", "race_date": race_date, "driver_name": driver_name, "cum_points": cum_points} ORDER BY "round", driver_name) FROM series)
+         }))
     ), '') AS text
   `);
 
   const chartComment = useSQLQuery(`
-    WITH top5 AS MATERIALIZED (SELECT driver_id, driver_name FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
+    WITH top5 AS MATERIALIZED (SELECT position, driver_id, driver_name, points AS final_points FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
     series AS MATERIALIZED (
       SELECT rr."round", d.driver_name,
              SUM(rr.points) OVER (PARTITION BY rr.driver_id ORDER BY rr."round") AS cum_points
@@ -176,8 +188,11 @@ export default function F1AnalyticsDive() {
       WHERE rr.season = ${seasonId}
     )
     SELECT COALESCE(prompt(
-      'You are a Formula 1 commentator. Given this JSON array of rows {round, driver_name, cum_points} with cumulative race points by round for the top 5 drivers of the ${seasonId} season, write one or two sentences about the shape of the title fight: who controlled the early rounds, who closed the gap late, and where the decisive swings happened. Plain text only, no markdown. JSON: '
-      || (SELECT to_json(LIST({"round": "round", "driver_name": driver_name, "cum_points": cum_points} ORDER BY "round", driver_name)) FROM series)
+      'You are a Formula 1 commentator. Input JSON has "standings" (official final championship table: position, driver_name, final_points) and "series" (rows {round, driver_name, cum_points} with cumulative RACE points by round for the top 5 drivers of the ${seasonId} season; cum_points ordering can differ from official standings because sprint points are not in race results). Write one or two sentences about the shape of the title fight: who controlled the early rounds, who closed the gap late, and where the decisive swings happened. Never infer standings from points; use "position" verbatim if you name P1, P2, P3. Plain text only, no markdown. JSON: '
+      || (SELECT to_json({
+           "standings": (SELECT LIST({"position": position, "driver_name": driver_name, "final_points": final_points} ORDER BY position) FROM top5),
+           "series": (SELECT LIST({"round": "round", "driver_name": driver_name, "cum_points": cum_points} ORDER BY "round", driver_name) FROM series)
+         }))
     ), '') AS text
   `);
 
@@ -211,10 +226,11 @@ export default function F1AnalyticsDive() {
 
   const driverRows = rowsOf(driverStandings).map((r) => ({
     position: N(r.position), driver: asText(r.driver_name), team: asText(r.team_name),
-    points: N(r.points), cc: N(r.constructors_championships), dc: N(r.drivers_championships),
+    points: N(r.points), wins: N(r.wins), podiums: N(r.podiums),
   }));
   const teamRows = rowsOf(teamStandings).map((r) => ({
     position: N(r.position), teamId: asText(r.team_id), team: asText(r.team_name), points: N(r.points), wins: N(r.wins),
+    cc: N(r.constructors_championships), dc: N(r.drivers_championships),
   }));
   const resultRows = rowsOf(latestResults).map((r) => ({
     position: N(r.position), grid: N(r.grid_position),
@@ -264,7 +280,7 @@ export default function F1AnalyticsDive() {
   const headCell = { ...cell, color: theme.muted, fontWeight: 400, textAlign: "left" as const };
 
   return (
-    <main className="min-h-screen p-4 md:p-6" style={{ background: theme.canvas, color: theme.text, fontFamily: FONT_SANS }}>
+    <main className="min-h-screen" style={{ background: theme.canvas, color: theme.text, fontFamily: FONT_SANS, padding: "2cm" }}>
       <header className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold uppercase italic tracking-tight" style={{ borderBottom: `3px solid ${theme.accent}`, display: "inline-block" }}>
@@ -319,8 +335,43 @@ export default function F1AnalyticsDive() {
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
         <section aria-label="Driver standings">
           <div className="mb-2 flex items-center justify-between gap-2">
+            <SectionTitle theme={theme}>Driver standings · points, wins, podiums ({seasonId})</SectionTitle>
+            <Control theme={theme} onClick={exportStandings} disabled={driverStandings.isPending}>
+              <Download size={16} /> CSV
+            </Control>
+          </div>
+          {exportError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>{exportError}</p>}
+          <SectionState query={driverStandings} theme={theme} height={280} empty={`No standings for ${seasonId}.`}>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
+                    <th style={headCell}>Pos</th><th style={headCell}>Driver</th><th style={headCell}>Team</th>
+                    <th style={{ ...headCell, textAlign: "right" }}>Points</th>
+                    <th style={{ ...headCell, textAlign: "right" }}>Wins</th><th style={{ ...headCell, textAlign: "right" }}>Podiums</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {driverRows.map((r) => (
+                    <tr key={r.position} style={{ borderBottom: `1px solid ${theme.grid}` }}>
+                      <td style={{ ...cell }} className="tabular-nums">{r.position}</td>
+                      <td style={cell}>{r.driver}</td>
+                      <td style={{ ...cell, color: theme.muted }}>{r.team}</td>
+                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums font-semibold">{r.points}</td>
+                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.wins}</td>
+                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.podiums}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </SectionState>
+        </section>
+
+        <section aria-label="Constructors' standings">
+          <div className="mb-2 flex items-center gap-2">
             <div className="relative flex items-center gap-2">
-              <SectionTitle theme={theme}>Driver standings · points ({seasonId})</SectionTitle>
+              <SectionTitle theme={theme}>Constructors&apos; standings · points ({seasonId})</SectionTitle>
               <button
                 aria-label="What are WCC and WDC titles?" aria-expanded={showTitles}
                 onClick={() => setShowTitles((v) => !v)}
@@ -339,40 +390,7 @@ export default function F1AnalyticsDive() {
                 </div>
               )}
             </div>
-            <Control theme={theme} onClick={exportStandings} disabled={driverStandings.isPending}>
-              <Download size={16} /> CSV
-            </Control>
           </div>
-          {exportError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>{exportError}</p>}
-          <SectionState query={driverStandings} theme={theme} height={280} empty={`No standings for ${seasonId}.`}>
-            <div className="overflow-x-auto">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
-                    <th style={headCell}>Pos</th><th style={headCell}>Driver</th><th style={headCell}>Team</th>
-                    <th style={{ ...headCell, textAlign: "right" }}>Points</th>
-                    <th style={{ ...headCell, textAlign: "right" }}>WCC titles</th><th style={{ ...headCell, textAlign: "right" }}>WDC titles</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {driverRows.map((r) => (
-                    <tr key={r.position} style={{ borderBottom: `1px solid ${theme.grid}` }}>
-                      <td style={{ ...cell }} className="tabular-nums">{r.position}</td>
-                      <td style={cell}>{r.driver}</td>
-                      <td style={{ ...cell, color: theme.muted }}>{r.team}</td>
-                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums font-semibold">{r.points}</td>
-                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.cc}</td>
-                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.dc}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          </SectionState>
-        </section>
-
-        <section aria-label="Constructors' standings">
-          <SectionTitle theme={theme}>Constructors&apos; standings · points ({seasonId})</SectionTitle>
           <SectionState query={teamStandings} theme={theme} height={280} empty={`No team standings for ${seasonId}.`}>
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -380,6 +398,7 @@ export default function F1AnalyticsDive() {
                   <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
                     <th style={headCell}>Pos</th><th style={headCell}>Team</th>
                     <th style={{ ...headCell, textAlign: "right" }}>Points</th><th style={{ ...headCell, textAlign: "right" }}>Wins</th>
+                    <th style={{ ...headCell, textAlign: "right" }}>WCC titles</th><th style={{ ...headCell, textAlign: "right" }}>WDC titles</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -392,6 +411,8 @@ export default function F1AnalyticsDive() {
                       </td>
                       <td style={{ ...cell, textAlign: "right" }} className="tabular-nums font-semibold">{r.points}</td>
                       <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.wins}</td>
+                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.cc}</td>
+                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.dc}</td>
                     </tr>
                   ))}
                 </tbody>
