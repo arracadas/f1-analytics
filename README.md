@@ -12,7 +12,8 @@ Formula 1 statistics and analytics on MotherDuck.
 4. **Transform Flight** — `flights/f1_transform/flight.py` always chains after `f1_ingest` (`MD_RUN_FLIGHT` + poll), clones this repo, and runs the model files in `sql/`.
 5. **staging** — `sql/staging/`: typed, deduplicated models named per source entity, promoted into `f1_analytics.staging`.
 6. **analytics** — `sql/analytics/`: final serving tables in `f1_analytics.analytics`, tracked in `model_manifest.yml`.
-7. **Dive** — `dives/f1_analytics_dive.tsx`: React Dive (default export) querying the analytics schema.
+7. **Dive** — `dives/f1_analytics_dive.tsx` (F1 Analytics) and `dives/f1_race_results_dive.tsx` (F1 Race Results): React Dives (default export) querying the analytics schema.
+8. **assets** — circuit images from `docs/f1_circuits/` loaded into `f1_analytics.assets.circuit_images` (BLOB) by `scripts/load_circuit_images.py`; the race-results Dive renders them inline as `data:` URIs (external images are blocked in the Dive runtime).
 
 The weekly Monday 06:00 UTC cron (`0 6 * 3-12 1`, UTC) lives on `f1_transform`, so a scheduled run covers the whole pipeline. It is metadata-only — toggle it in the MotherDuck console or with `update_flight(schedule_cron = ...)`; no redeploy. Currently **disabled** until the season starts in mid-March. Run on demand with `motherduck flight run flights/f1_transform`; backfill a season with `motherduck flight run flights/f1_ingest --config '{"season":"YYYY"}'`.
 
@@ -36,8 +37,14 @@ f1-analytics/
 │   ├── raw/                    # raw landing DDL (minimal transformation)
 │   ├── staging/                # typed, deduped, named per source entity
 │   └── analytics/              # serving tables + model_manifest.yml
+├── scripts/
+│   └── load_circuit_images.py  # emits SQL to load docs/f1_circuits PNGs into assets.circuit_images
+├── docs/
+│   ├── f1-analytics-on-motherduck-tutorial.md
+│   └── f1_circuits/            # one PNG per circuit (+ dummy.png)
 └── dives/
-    └── f1_analytics_dive.tsx   # React Dive source (default export)
+    ├── f1_analytics_dive.tsx       # F1 Analytics Dive source (default export)
+    └── f1_race_results_dive.tsx    # F1 Race Results Dive source (default export)
 ```
 
 ## Setup
@@ -48,7 +55,9 @@ cp .env.example .env                               # local config, never committ
 motherduck flight push flights/f1_ingest          # publish the ingestion Flight
 motherduck flight push flights/f1_transform       # publish the transform Flight (chained)
 motherduck flight run flights/f1_transform        # run the full pipeline on demand (raw → staging → analytics)
-motherduck dive push dives/f1_analytics_dive.tsx   # publish the Dive
+python scripts/load_circuit_images.py > /tmp/circuit_images.sql
+motherduck query --database f1_analytics --file /tmp/circuit_images.sql   # load circuit images into assets
+motherduck dive push dives/f1_analytics_dive.tsx   # publish the Dives
 ```
 
 ## Conventions

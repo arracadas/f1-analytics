@@ -2,12 +2,12 @@
 // Not affiliated with, approved, or endorsed by Formula 1. Data: f1api.dev.
 // Runtime contract per get_dive_guide: default export, useSQLQuery, static
 // Tailwind classes + inline styles, imports only from the allowed libraries.
-// Circuit images are NOT inlined (the Dive runtime blocks external <img>);
-// each card links out to the PNG hosted on the public GitHub repo, which the
-// viewer opens in a new tab.
+// Circuit images are stored as BLOBs in f1_analytics.assets.circuit_images and
+// rendered inline via data: URIs (not external fetches, so the runtime allows
+// them). The car silhouette is our own inline SVG — no third-party marks.
 import { useState } from "react";
 import { useDiveState, useSQLQuery } from "@motherduck/react-sql-query";
-import { ArrowDown, ArrowUp, CalendarClock, Check, ExternalLink, Moon, Sun, Medal, Trophy } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, Check, Moon, Sun, Medal, Trophy } from "lucide-react";
 
 export const REQUIRED_DATABASES = [{ type: "database", path: "md:f1_analytics", alias: "f1_analytics" }];
 
@@ -35,37 +35,6 @@ const TEAM_COLORS: Record<string, string> = {
   mclaren: "#ff8000", aston_martin: "#229971", alpine: "#0093cc", williams: "#64c4ff",
   sauber: "#52e252", haas: "#b6babd", alfa: "#c92d4b", alphatauri: "#2b4562",
   audi: "#d5001c", cadillac: "#d4af37",
-};
-
-// Circuit images live in the public GitHub repo under docs/f1_circuits/.
-// Keyed by the analytics.race_schedule circuit name; unknown circuits get the dummy tile.
-const IMAGE_BASE = "https://raw.githubusercontent.com/arracadas/f1-analytics/main/docs/f1_circuits/";
-const DUMMY_IMAGE = "dummy.png";
-const CIRCUIT_IMAGE: Record<string, string> = {
-  "Albert Park Circuit": "01 - Melbourne.png",
-  "Shanghai International Circuit": "02 - Shanghai.png",
-  "Suzuka International Circuit": "03 - Suzuka.png",
-  "Bahrain International Circuit": "04 - Sakhir.png",
-  "Jeddah Corniche Circuit": "05 - Jeddah.png",
-  "Miami International Autodrome": "06 - Miami.png",
-  "Circuit Gilles Villeneuve": "07 - Montreal.png",
-  "Circuit de Monaco": "08 - Monte Carlo.png",
-  "Circuit de Barcelona-Catalunya": "09 - Barcelona.png",
-  "Red Bull Ring": "10 - Spielberg.png",
-  "Silverstone Circuit": "11 - Silverstone.png",
-  "Circuit de Spa-Francorchamps": "12 - Spa.png",
-  "Hungaroring": "13 - Hungaroring.png",
-  "Circuit Zandvoort": "14 - Zandvoort.png",
-  "Autodromo Nazionale Monza": "15 - Monza.png",
-  "Circuito de Madring": "16 - Madrid.png",
-  "Baku City Circuit": "17 - Baku.png",
-  "Marina Bay Street Circuit": "18 - Marina Bay.png",
-  "Circuit of The Americas": "19 - Austin.png",
-  "Autódromo Hermanos Rodríguez": "20 - Mexico City.png",
-  "Autodromo José Carlos Pace | Interlagos": "21 - Interlagos.png",
-  "Las Vegas Strip Circuit": "22 - Las Vegas.png",
-  "Lusail International Circuit": "23 - Lusail.png",
-  "Yas Marina Circuit": "24 - Yas Marina.png",
 };
 
 // Standard official race lap counts per circuit (researched; shortened or
@@ -141,6 +110,22 @@ function SectionTitle({ theme, children }: { theme: Theme; children: React.React
   );
 }
 
+// Hand-drawn generic open-wheel silhouette (our own drawing, no livery, no logos).
+function CarSilhouette({ theme }: { theme: Theme }) {
+  return (
+    <svg width="76" height="28" viewBox="0 0 76 28" aria-hidden style={{ color: theme.accent, flexShrink: 0 }}>
+      <circle cx="17" cy="21" r="5.5" fill="currentColor" />
+      <circle cx="59" cy="21" r="5.5" fill="currentColor" />
+      <circle cx="17" cy="21" r="2.2" fill={theme.canvas} />
+      <circle cx="59" cy="21" r="2.2" fill={theme.canvas} />
+      <path d="M4 19 h11 l4 -3.5 h13 l6 -5 h9 l4.5 3.5 12 2 5.5 2 v3.5 H4 Z" fill="currentColor" opacity="0.92" />
+      <rect x="0" y="20.5" width="11" height="2.6" rx="1.2" fill="currentColor" />
+      <rect x="64" y="6.5" width="11" height="2.6" rx="1.2" fill="currentColor" />
+      <rect x="66.5" y="9" width="2.2" height="7" fill="currentColor" />
+    </svg>
+  );
+}
+
 export default function F1RaceResultsDive() {
   const [dark, setDark] = useState<boolean>(prefersDark());
   const theme = dark ? THEMES.dark : THEMES.light;
@@ -163,29 +148,43 @@ export default function F1RaceResultsDive() {
     ORDER BY s."round"
   `);
 
+  // Circuit images as data URIs (BLOB -> base64 in SQL so it arrives as VARCHAR).
+  const images = useSQLQuery(`
+    SELECT circuit, 'data:image/png;base64,' || base64(image) AS img
+    FROM "f1_analytics"."assets"."circuit_images"
+  `);
+
   const top10 = useSQLQuery(`
     SELECT rr.position, rr.grid_position, rr.finishing_time, rr.driver_name, rr.team_name, rr.team_id, rr.points
-    FROM "f1_analytics"."analytics"."analytics".race_results rr
+    FROM "f1_analytics"."analytics"."race_results" rr
     WHERE rr.season = ${seasonId} AND rr."round" = ${roundId} AND rr.position IS NOT NULL
     ORDER BY rr.position
     LIMIT 10
   `, { enabled: roundId > 0 });
 
-  const anyFetching = [rounds, top10].some((q) => q.isFetching);
+  const anyFetching = [rounds, top10, images].some((q) => q.isFetching);
   const asOf = asText(rowsOf(freshness)[0]?.as_of);
   const seasonOptions = rowsOf(seasons).map((r) => N(r.season));
 
+  const imgMap = new Map(rowsOf(images).map((r) => [asText(r.circuit), asText(r.img)]));
+  const imgFor = (circuit: string): string => imgMap.get(circuit) ?? imgMap.get("__dummy__") ?? "";
+
   const roundRows = rowsOf(rounds).map((r) => {
     const circuit = asText(r.circuit);
-    const file = CIRCUIT_IMAGE[circuit] ?? DUMMY_IMAGE;
     return {
       round: N(r.round), race: shortRace(asText(r.race_name)), circuit,
       date: asText(r.race_date), completed: !!r.completed_flag,
       laps: LAPS_BY_CIRCUIT[circuit] ?? null,
       winner: asText(r.winner), winnerTeam: asText(r.winner_team), winnerTeamId: asText(r.winner_team_id),
-      imageUrl: IMAGE_BASE + encodeURI(file),
+      img: imgFor(circuit),
     };
   });
+  // Two columns: early season vs late season, split at the midpoint round.
+  const mid = Math.ceil(roundRows.length / 2);
+  const columns = [
+    { label: `Early season · rounds ${roundRows.length ? roundRows[0].round : "—"}–${roundRows.length ? roundRows[mid - 1]?.round ?? "" : ""}`, rows: roundRows.slice(0, mid) },
+    { label: `Late season · rounds ${roundRows.length ? (roundRows[mid]?.round ?? "—") : "—"}–${roundRows.length ? roundRows[roundRows.length - 1].round : ""}`, rows: roundRows.slice(mid) },
+  ];
   const selected = roundRows.find((r) => r.round === roundId);
 
   const topRows = rowsOf(top10).map((r) => ({
@@ -196,19 +195,61 @@ export default function F1RaceResultsDive() {
   const cell = { padding: "6px 8px" } as const;
   const headCell = { ...cell, color: theme.muted, fontWeight: 400, textAlign: "left" as const };
 
+  const renderCard = (r: typeof roundRows[number]) => (
+    <div
+      key={r.round}
+      role="button"
+      tabIndex={0}
+      aria-pressed={r.round === roundId}
+      onClick={() => setSelectedRound(r.round === roundId ? 0 : r.round)}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedRound(r.round === roundId ? 0 : r.round); } }}
+      className="border p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      style={{
+        background: theme.control, borderColor: r.round === roundId ? theme.accent : theme.border,
+        borderRadius: 2, cursor: "pointer", minHeight: 44,
+      }}
+    >
+      {r.img
+        ? <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: 96, objectFit: "cover", borderRadius: 2, display: "block" }} />
+        : <Skeleton theme={theme} height={96} />}
+      <div className="mt-2 flex items-center justify-between gap-2">
+        <span className="text-xs font-semibold tabular-nums" style={{ color: theme.accent, fontFamily: FONT_MONO }}>R{r.round}</span>
+        {r.completed
+          ? <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.muted }}><Check size={13} /> Completed</span>
+          : <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.accent }}><CalendarClock size={13} /> Upcoming</span>}
+      </div>
+      <p className="mt-1 text-sm font-semibold leading-snug">{r.race}</p>
+      <p className="mt-1 text-xs" style={{ color: theme.muted }}>{r.circuit}</p>
+      <p className="text-xs tabular-nums" style={{ color: theme.muted }}>
+        {r.date}{r.laps ? ` · ${r.laps} laps` : ""}
+      </p>
+      {r.winner && (
+        <p className="mt-2 flex items-center gap-1 text-xs">
+          <Trophy size={13} style={{ color: theme.accent, flexShrink: 0 }} />
+          <span className="truncate">{r.winner}</span>
+          <span aria-hidden style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: TEAM_COLORS[r.winnerTeamId] ?? theme.accent, flexShrink: 0 }} />
+          <span className="truncate" style={{ color: theme.muted }}>{r.winnerTeam}</span>
+        </p>
+      )}
+    </div>
+  );
+
   return (
     <main className="min-h-screen" style={{ background: theme.canvas, color: theme.text, fontFamily: FONT_SANS, padding: "2cm" }}>
       <header className="flex flex-wrap items-start justify-between gap-3">
-        <div>
-          <h1 className="text-2xl font-bold uppercase italic tracking-tight" style={{ borderBottom: `3px solid ${theme.accent}`, display: "inline-block" }}>
-            F1 Race Results
-          </h1>
-          <p className="mt-2 text-xs" style={{ color: theme.muted }}>
-            Season {seasonId}{asOf ? ` · data as of ${asOf}` : ""}{anyFetching ? " · updating…" : ""}
-          </p>
-          <p className="mt-1 text-xs" style={{ color: theme.muted }}>
-            Unofficial fan-made dashboard — not affiliated with, approved, or endorsed by Formula 1. Data: f1api.dev.
-          </p>
+        <div className="flex items-start gap-3">
+          <CarSilhouette theme={theme} />
+          <div>
+            <h1 className="text-2xl font-bold uppercase italic tracking-tight" style={{ borderBottom: `3px solid ${theme.accent}`, display: "inline-block" }}>
+              F1 Race Results
+            </h1>
+            <p className="mt-2 text-xs" style={{ color: theme.muted }}>
+              Season {seasonId}{asOf ? ` · data as of ${asOf}` : ""}{anyFetching ? " · updating…" : ""}
+            </p>
+            <p className="mt-1 text-xs" style={{ color: theme.muted }}>
+              Unofficial fan-made dashboard — not affiliated with, approved, or endorsed by Formula 1. Data: f1api.dev.
+            </p>
+          </div>
         </div>
         <div className="flex flex-wrap items-center gap-2" role="group" aria-label="Season and display">
           {seasonOptions.map((s) => (
@@ -227,50 +268,14 @@ export default function F1RaceResultsDive() {
       <section aria-label="Race cards" className="mt-6">
         <SectionTitle theme={theme}>Races · {seasonId} — select a card for the top 10</SectionTitle>
         <SectionState query={rounds} theme={theme} height={220} empty={`No schedule for ${seasonId}.`}>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
-            {roundRows.map((r) => (
-              <div
-                key={r.round}
-                role="button"
-                tabIndex={0}
-                aria-pressed={r.round === roundId}
-                onClick={() => setSelectedRound(r.round === roundId ? 0 : r.round)}
-                onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedRound(r.round === roundId ? 0 : r.round); } }}
-                className="border p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                style={{
-                  background: theme.control, borderColor: r.round === roundId ? theme.accent : theme.border,
-                  borderRadius: 2, cursor: "pointer", minHeight: 44,
-                }}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-semibold tabular-nums" style={{ color: theme.accent, fontFamily: FONT_MONO }}>R{r.round}</span>
-                  {r.completed
-                    ? <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.muted }}><Check size={13} /> Completed</span>
-                    : <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.accent }}><CalendarClock size={13} /> Upcoming</span>}
+          {images.isError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>Could not load circuit images: {String(images.error)}</p>}
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+            {columns.map((col) => (
+              <div key={col.label}>
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
+                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                  {col.rows.map(renderCard)}
                 </div>
-                <p className="mt-1 text-sm font-semibold leading-snug">{r.race}</p>
-                <p className="mt-1 text-xs" style={{ color: theme.muted }}>{r.circuit}</p>
-                <p className="text-xs tabular-nums" style={{ color: theme.muted }}>
-                  {r.date}{r.laps ? ` · ${r.laps} laps` : ""}
-                </p>
-                {r.winner && (
-                  <p className="mt-2 flex items-center gap-1 text-xs">
-                    <Trophy size={13} style={{ color: theme.accent, flexShrink: 0 }} />
-                    <span className="truncate">{r.winner}</span>
-                    <span aria-hidden style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: TEAM_COLORS[r.winnerTeamId] ?? theme.accent, flexShrink: 0 }} />
-                    <span className="truncate" style={{ color: theme.muted }}>{r.winnerTeam}</span>
-                  </p>
-                )}
-                <a
-                  href={r.imageUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  onClick={(e) => e.stopPropagation()}
-                  className="mt-2 inline-flex min-h-11 items-center gap-1 text-xs underline focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
-                  style={{ color: theme.accent }}
-                >
-                  Circuit image <ExternalLink size={12} />
-                </a>
               </div>
             ))}
           </div>
