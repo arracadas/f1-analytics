@@ -7,3 +7,6 @@ flights/*/main.py
 __pycache__/
 *.py[cod]
 .DS_Store
+
+# Windows download artifact
+*:Zone.Identifier
