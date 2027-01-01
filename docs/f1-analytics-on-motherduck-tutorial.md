@@ -258,18 +258,18 @@ WHERE season = 2026 AND position = 1;
 ## 5. The plan at a glance
 
 
-| Step | Skill route                | Output                                                    |
-| ---- | -------------------------- | --------------------------------------------------------- |
-| 0    | `motherduck-explore`       | `f1_analytics` database created and verified              |
-| 0b   | project scaffold           | Local git repo with flights/, sql/, dives/ structure      |
-| 1    | `motherduck-create-flight` | `f1_ingest` Flight deployed, run, logs verified           |
-| 2    | `motherduck-create-flight` | Constructors' championship added via `edit_flight_source` |
-| 3    | `motherduck-create-flight` | Cron schedule enabled after validation                    |
-| 4    | `motherduck-model-data`    | raw → staging → analytics SQL files and tables            |
-| 5    | `motherduck-query`         | Serving queries validated (grain, row counts, joins)      |
-| 6    | `motherduck-create-dive`   | Draft Dive saved, all sections rendering                  |
-| 7    | Dive AI Chat               | Conversational layer validated on the published questions |
-| 8    | `motherduck-create-dive`   | Draft promoted to Ready                                   |
+| Step | Skill route                | Output                                                                          |
+| ---- | -------------------------- | ------------------------------------------------------------------------------- |
+| 0    | `motherduck-explore`      | `f1_analytics` database created and verified                                     |
+| 0b   | project scaffold           | Local git repo with flights/, sql/, dives/ structure                            |
+| 1    | `motherduck-create-flight` | `f1_ingest` Flight (incl. constructors' championship) deployed, run, logs verified |
+| 2    | `motherduck-create-flight` | Cron schedule enabled after validation                                          |
+| 3    | `motherduck-model-data`   | raw → staging → analytics SQL files and tables                                   |
+| 4    | `motherduck-query`        | Serving queries validated (grain, row counts, joins)                              |
+| 5    | `motherduck-manage-guides` | F1 analytics Guide in MotherDuck powering ad-hoc queries                       |
+| 6    | `motherduck-create-dive` | Draft Dive saved, all sections rendering                                        |
+| 7    | Dive AI Chat               | Conversational layer validated on the published questions                       |
+| 8    | `motherduck-create-dive` | Draft promoted to Ready                                                         |
 
 
 ---
@@ -306,9 +306,9 @@ Prompt for Vibe CLI:
 >
 > 1. Single-file Python with `def main()` and `if __name__ == "__main__": main()`. No CLI arguments; all knobs come from `config` (define `f1_base_url` and `season` there).
 > 2. Call `get_flight_guide` for the pinned `duckdb` version and put it in `requirements_txt` along with a pinned `requests`.
-> 3. Fetch from the F1 API (free and key-free: base URL `https://f1api.dev/api`, no auth). Verified endpoints, all driven by the `season` config key: `GET /api/{season}/drivers` (key `drivers`), `GET /api/{season}/teams` (key `teams`, includes championship counts and `firstAppearance`), `GET /api/{season}/drivers-championship` (key `drivers_championship`, with position, points, wins, `driverId`, `teamId`), `GET /api/{season}` (key `races`, the full schedule with per-session date/time — one call for the whole calendar), and `GET /api/{season}/{round}/race` per round (key `races`, with `results` inside — loop rounds 1..N to load all races). Respect the rate limit: 100 requests per 10 minutes per IP, so stay sequential — one season is \~27 calls, well inside the window. Handle pagination on list endpoints (`limit`/`offset`/`total`; raise the limit and loop pages until `total` is covered). Stage every response as JSON under `/tmp/`, then bulk-load with `read_json_auto` in one CTAS or `INSERT ... SELECT` per table. No row-by-row inserts.
+> 3. Fetch from the F1 API (free and key-free: base URL `https://f1api.dev/api`, no auth). Verified endpoints, all driven by the `season` config key: `GET /api/{season}/drivers` (key `drivers`), `GET /api/{season}/teams` (key `teams`, includes championship counts and `firstAppearance`), `GET /api/{season}/drivers-championship` (key `drivers_championship`, with position, points, wins, `driverId`, `teamId`), `GET /api/{season}/constructors-championship` (key `constructors_championship`, with position, points, wins, `teamId`), `GET /api/{season}` (key `races`, the full schedule with per-session date/time — one call for the whole calendar), and `GET /api/{season}/{round}/race` per round (key `races`, with `results` inside — loop rounds 1..N to load all races). Respect the rate limit: 100 requests per 10 minutes per IP, so stay sequential — one season is \~27 calls, well inside the window. Handle pagination on list endpoints (`limit`/`offset`/`total`; raise the limit and loop pages until `total` is covered). Stage every response as JSON under `/tmp/`, then bulk-load with `read_json_auto` in one CTAS or `INSERT ... SELECT` per table. No row-by-row inserts.
 > 4. Connect with `duckdb.connect("md:f1_analytics?attach_mode=single")`. The runtime injects `MOTHERDUCK_TOKEN`; never hardcode a token.
-> 5. Land raw tables minimally transformed: `raw.drivers`, `raw.teams`, `raw.driver_standings`, `raw.race_results`, `raw.race_schedule`. Make the run replayable: replace the season partition in one transaction (delete season + insert season), so a rerun never duplicates rows.
+> 5. Land raw tables minimally transformed: `raw.drivers`, `raw.teams`, `raw.driver_standings`, `raw.constructors_standings`, `raw.race_results`, `raw.race_schedule`. Make the run replayable: replace the season partition in one transaction (delete season + insert season), so a rerun never duplicates rows.
 > 6. Validate every config-supplied identifier against the pattern `[A-Za-z_][A-Za-z0-9_]*` before using it in DDL; bind data values as `?` parameters.
 > 7. Include the Flight Explainer: a separate `chart.mmd` file plus a `mark()` helper that prints `@flight-run <step> <status>` lines.
 > 8. Do NOT set a schedule yet. Deploy, then run it on demand and show me the logs.
@@ -321,48 +321,37 @@ If the API requires a key: create the secret in the MotherDuck UI yourself (Sett
 SELECT 'drivers' AS t, COUNT(*) FROM f1_analytics.raw.drivers
 UNION ALL SELECT 'teams', COUNT(*) FROM f1_analytics.raw.teams
 UNION ALL SELECT 'driver_standings', COUNT(*) FROM f1_analytics.raw.driver_standings
+UNION ALL SELECT 'constructors_standings', COUNT(*) FROM f1_analytics.raw.constructors_standings
 UNION ALL SELECT 'race_results', COUNT(*) FROM f1_analytics.raw.race_results
 UNION ALL SELECT 'race_schedule', COUNT(*) FROM f1_analytics.raw.race_schedule;
 ```
+
+Sanity anchor on the constructors' table:
+
+```sql
+SELECT "teamId", points, wins FROM f1_analytics.raw.constructors_standings
+WHERE season = 2026 ORDER BY points DESC LIMIT 3;
+```
+
+For season 2026 the top rows must be Mercedes 736 points (13 wins), Ferrari 545 (2), Red Bull 485 (5) — verified against the official 2026 final table.
 
 Run the Flight a second time and confirm counts are unchanged (idempotency proof).
 
 ---
 
-## Step 2. Extend the Flight: constructors' championship
+## Step 2. Schedule the refresh
 
-The initial Flight loads drivers, teams, driver standings, race results, and the schedule — but no **team points**. `raw.teams.constructorsChampionships` is the all-time count of titles won (Ferrari 16, Mercedes 8), not season points. The official constructors' championship comes from a separate endpoint and must be ingested, not derived: summing race results per team drifts from the official table because of fastest-lap and sprint points and post-race penalties.
+Only after Step 1 is validated:
 
-Prompt for Vibe CLI:
+> Set `schedule_cron` on `f1_ingest` to run weekly (Monday) during the season — e.g. `0 6 * 3-12 1` for Mondays 06:00 UTC, March–December. Use `update_flight(schedule_cron = ...)` per the Flight guide, and confirm the cron is UTC.
 
-> Patch `f1_ingest` with `edit_flight_source` (do not recreate the Flight). Add one fetch: `GET /api/{season}/constructors-championship` (response key `constructors_championship`, with `position`, `points`, `wins`, `teamId`). Land it minimally transformed into `raw.constructors_standings` using the same partition-replacement pattern as the other tables. Add the fetch and load to the Flight Explainer `chart.mmd` and `mark()` steps. Then run the Flight on demand and show me the logs.
-
-Per the Flight skill, each content change creates a new Flight version; the patch keeps the existing run history and any grants.
-
-**Validation:**
-
-```sql
-SELECT COUNT(*) FROM f1_analytics.raw.constructors_standings;
-SELECT team_id, points, wins FROM f1_analytics.raw.constructors_standings ORDER BY points DESC LIMIT 3;
-```
-
-Sanity anchor: for season 2026 the top rows must be Mercedes 736 points (13 wins), Ferrari 545 (2), Red Bull 485 (5) — verified against the official 2026 final table. Also rerun once and confirm the count is unchanged (idempotency proof for the new table).
-
----
-
-## Step 3. Schedule the refresh
-
-Only after Steps 1-2 are validated:
-
-> Set `schedule_cron` on `f1_ingest` to run daily during the season. Use `update_flight(schedule_cron = ...)` per the Flight guide, and confirm the cron is UTC.
-
-Standings and results change between race weekends; a daily refresh is plenty, and on-demand runs remain available for any future one-off loads.
+Standings and results change between race weekends; a weekly refresh is plenty, and on-demand runs remain available for any future one-off loads (e.g. a season backfill).
 
 **Refresh mode: partition replacement, not incremental append.** Each run reloads the whole configured season: delete that season's rows and re-insert them in one transaction. For F1 this beats incremental loading for two reasons: the data is tiny (hundreds of rows per season, so a full partition swap is instant), and F1 rows are *mutable*: race results get corrected, penalties reclassify finishers, and standings are recomputed wholesale. An append-only incremental load would miss updated rows and duplicate corrected ones. Partition replacement is both idempotent and correct by construction.
 
 ---
 
-## Step 4. Model the data
+## Step 3. Model the data
 
 Types and guarantees live in SQL, not in application code: typed columns, `NOT NULL`, keys, and `CHECK` constraints replace data classes, and the grain is declared as a comment on every table.
 
@@ -394,13 +383,25 @@ Rows must equal positions (one driver per position per season).
 
 ---
 
-## Step 5. Validate the serving queries
+## Step 4. Validate the serving queries
 
 A good Dive starts with a correct query (the create-dive skill's rule). Have Vibe CLI write and run the exact queries the Dive will use, against fully qualified names:
 
 > Using `motherduck-query`, write and validate the serving queries for the Dive: (1) season leaderboard with team championship counts joined in, (2) constructors' standings for the season, (3) points-by-round trend for the top 5 drivers, (4) race schedule with completed/remaining status, (5) latest race results. Check joins, grain, and latency.
 
 **Validation:** each query returns sane rows; `driver_standings.team_id` joins `team_stats.team_id` with zero unmatched rows; `team_standings` for 2026 shows Mercedes on 736 points, Ferrari 545 (cross-checked against the official 2026 constructors' final table).
+
+---
+
+## Step 5. Create the F1 analytics Guide in MotherDuck
+
+Before building the Dive, capture the data model as a MotherDuck **Guide** so ad-hoc queries (and later the Dive's AI Chat) are answered against the same definitions instead of re-derived each time. Per the `motherduck-manage-guides` skill: put domain knowledge under a shallow descriptive topic, default new Guides to `access = 'user'`, and attach `references` to the catalog objects the Guide governs so agents discover it at the right time.
+
+Prompt for Vibe CLI:
+
+> Using the `motherduck-manage-guides` skill, create a Guide titled "F1 analytics data model" under topic `f1-analytics` with `access = 'user'`. Attach catalog references to the `f1_analytics` database and its `staging`/`analytics` tables, plus the `f1_ingest` Flight. The Guide must contain: (1) the endpoint → raw → staging → analytics lineage from section 4; (2) table grains and keys — `driver_standings`/`team_standings` PK `(season, position)`, `team_stats` PK `(season, team_id)`, `race_results` PK `(season, round, driver_id)` with **nullable** `position` (DNF/DSQ/NC are real rows), `race_schedule` PK `(season, round)`; (3) the join rule — always join on `(season, driver_id)` / `(season, team_id)`, never on names; (4) business definitions — Grand Prix points 25-18-15-12-10-8-6-4-2-1, sprint points 8-7-6-5-4-3-2-1 on sprint weekends, fastest-lap bonus point abolished from 2025 (it existed 2019–2024, which is why summing historical race results can drift from the official standings), the shortened-race points scale, `team_standings.points` is the official constructors' table (ingested, not derived), `team_stats` championship counts are all-time titles, `retired`, `grid_position = 0` (pit-lane start), `time_s`/`gap_s` semantics, `completed_flag`; (5) conventions — always filter by `season`, fully qualified `"f1_analytics"."analytics"."table"` names, read-only ad-hoc queries; (6) the four validated example queries from section 4. Validate every referenced object and every SQL snippet against the live database before saving.
+
+**Validation:** `list_guides` shows the `f1-analytics` topic, `get_guide` returns the content with references resolving to the `f1_analytics` tables, and `get_query_guide` surfaces the Guide when answering a data question.
 
 ---
 
