@@ -17,7 +17,8 @@ flowchart TD
     Flight --> Raw["f1_analytics.raw tables"]
   end
   subgraph Modeling
-    Raw --> Staging["staging tables (typed, deduped)"]
+    Raw --> Transform["Flight: f1_transform (chains f1_ingest, runs sql/ models)"]
+    Transform --> Staging["staging tables (typed, deduped)"]
     Staging --> Analytics["analytics tables (serving layer)"]
   end
   subgraph Serving
@@ -28,7 +29,7 @@ flowchart TD
 ```
 
 - **Ingestion**: a Flight is a single-file Python job that runs on MotherDuck compute on a schedule (or on demand). It is the only component that talks to the external API, stages each response as JSON, and bulk-loads it into `raw` tables. It holds no business logic.
-- **Modeling**: SQL promoted in layers. `raw` keeps payloads as landed; `staging` types, dedupes, and normalizes; `analytics` holds the serving tables with keys, grains, and `CHECK` constraints. Every guarantee lives in SQL, not in application code.
+- **Modeling**: SQL promoted in layers, executed by a second Flight. `f1_transform` always runs after `f1_ingest` (chained via `MD_RUN_FLIGHT`), clones this repo, and runs the `sql/` model files: `raw` keeps payloads as landed; `staging` types, dedupes, and normalizes; `analytics` holds the serving tables with keys, grains, and `CHECK` constraints. Every guarantee lives in SQL, not in application code.
 - **Serving**: a Dive is a React dashboard querying the analytics tables with `useSQLQuery`; AI Chat gives the analytics a conversational layer over the same data and filters. No separate LLM layer to run or pay for.
 
 **Project reference:** this build began as a rebuild of the [F1 AI Agent](https://github.com/Anwesh43/f1_ai_agent), a Chainlit + pydantic_ai chat app that re-fetched the API in memory for every question. The component-by-component mapping from that app to this stack is kept in that repo rather than repeated here; the tutorial stands on its own.
@@ -56,10 +57,14 @@ f1-motherduck-analytics/
 ├── README.md
 ├── .env                        # F1_BASE_URL (local reference only)
 ├── flights/
-│   └── f1_ingest/
-│       ├── flight.py           # single-file Python job, def main()
-│       ├── requirements.txt    # pinned deps incl. duckdb version from get_flight_guide
-│       └── chart.mmd          # Flight Explainer mermaid (lives outside flight.py)
+│   ├── f1_ingest/
+│   │   ├── flight.py           # single-file Python job, def main()
+│   │   ├── requirements.txt    # pinned deps incl. duckdb version from get_flight_guide
+│   │   └── chart.mmd           # Flight Explainer mermaid (lives outside flight.py)
+│   └── f1_transform/
+│       ├── flight.py           # chains f1_ingest, then runs sql/staging + sql/analytics
+│       ├── requirements.txt    # pinned duckdb only (git is preinstalled)
+│       └── chart.mmd           # Flight Explainer mermaid
 ├── sql/
 │   ├── raw/                    # raw landing DDL (minimal transformation)
 │   ├── staging/                # typed, deduped, named per source entity
@@ -265,11 +270,12 @@ WHERE season = 2026 AND position = 1;
 | 1    | `motherduck-create-flight` | `f1_ingest` Flight (incl. constructors' championship) deployed, run, logs verified |
 | 2    | `motherduck-create-flight` | Cron schedule enabled after validation                                          |
 | 3    | `motherduck-model-data`   | raw → staging → analytics SQL files and tables                                   |
-| 4    | `motherduck-query`        | Serving queries validated (grain, row counts, joins)                              |
-| 5    | `motherduck-manage-guides` | F1 analytics Guide in MotherDuck powering ad-hoc queries                       |
-| 6    | `motherduck-create-dive` | Draft Dive saved, all sections rendering                                        |
-| 7    | Dive AI Chat               | Conversational layer validated on the published questions                       |
-| 8    | `motherduck-create-dive` | Draft promoted to Ready                                                         |
+| 4    | `motherduck-create-flight` | `f1_transform` Flight chained after `f1_ingest`; weekly cron moved to it        |
+| 5    | `motherduck-query`        | Serving queries validated (grain, row counts, joins)                              |
+| 6    | `motherduck-manage-guides` | F1 analytics Guide in MotherDuck powering ad-hoc queries                       |
+| 7    | `motherduck-create-dive` | Draft Dive saved, all sections rendering                                        |
+| 8    | Dive AI Chat               | Conversational layer validated on the published questions                       |
+| 9    | `motherduck-create-dive` | Draft promoted to Ready                                                         |
 
 
 ---
@@ -345,7 +351,7 @@ Only after Step 1 is validated:
 
 > Set `schedule_cron` on `f1_ingest` to run weekly (Monday) during the season — e.g. `0 6 * 3-12 1` for Mondays 06:00 UTC, March–December. Use `update_flight(schedule_cron = ...)` per the Flight guide, and confirm the cron is UTC.
 
-Standings and results change between race weekends; a weekly refresh is plenty, and on-demand runs remain available for any future one-off loads (e.g. a season backfill).
+Standings and results change between race weekends; a weekly refresh is plenty, and on-demand runs remain available for any future one-off loads (e.g. a season backfill). Once Step 4 adds the transform Flight, move this cron onto `f1_transform` so the scheduled entrypoint runs the whole pipeline (ingest + models), not just the raw load.
 
 **Refresh mode: partition replacement, not incremental append.** Each run reloads the whole configured season: delete that season's rows and re-insert them in one transaction. For F1 this beats incremental loading for two reasons: the data is tiny (hundreds of rows per season, so a full partition swap is instant), and F1 rows are *mutable*: race results get corrected, penalties reclassify finishers, and standings are recomputed wholesale. An append-only incremental load would miss updated rows and duplicate corrected ones. Partition replacement is both idempotent and correct by construction.
 
@@ -383,7 +389,25 @@ Rows must equal positions (one driver per position per season).
 
 ---
 
-## Step 4. Validate the serving queries
+## Step 4. Add the transform Flight (f1_transform)
+
+The model files in `sql/` need a runner, and the pipeline should have a single entrypoint: ingest + transform. Add a second Flight that **always depends on the first**: every run triggers `f1_ingest` via `MD_RUN_FLIGHT`, polls `MD_GET_FLIGHT_RUN` until it SUCCEEDs, then executes the model files. Reading the SQL from the git repo at runtime (shallow clone of the public repo) keeps `sql/` the single source of truth — a model edit goes live on the next run without redeploying the Flight.
+
+Prompt for Vibe CLI:
+
+> Read the Flight guide with `get_flight_guide` first. Create a second Flight named `f1_transform` in `flights/f1_transform/` (single-file `flight.py` with `def main()` and `if __name__ == "__main__": main()`, `requirements.txt` with only the pinned `duckdb` — `git` is preinstalled in the runtime — a `chart.mmd` Flight Explainer, and no schedule yet). Requirements:
+>
+> 1. No CLI arguments; all knobs come from `config`: `upstream_flight_id` (the `f1_ingest` Flight UUID), an optional `season` (forwarded to the upstream run as a per-run config override, e.g. for season backfills), `repo_url` (this public GitHub repo), and `repo_ref` (`main`). Validate config-supplied identifiers before using them.
+> 2. Each run: connect with `duckdb.connect("md:f1_analytics?attach_mode=single")`, then trigger the upstream Flight with `MD_RUN_FLIGHT(flight_id := ?::UUID, config := map(['season'], [?]))` (omit `config` entirely when no season override is set) and poll `MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)` every ~10s until it reaches a terminal status. If the upstream run FAILED/CANCELLED or the poll times out, fail this run too. Only then `git clone --depth 1 --branch <ref>` the repo into `/tmp/` and execute `sql/staging/*.sql` then `sql/analytics/*.sql` (each sorted). Every model file is a transactional full rebuild, so the whole run is idempotent.
+> 3. Keep the `mark()` Flight Explainer helper (`@flight-run <step> <status>` lines) with steps config → upstream → clone → models → verify, and a verify step that asserts every `analytics` table is non-empty and prints per-table row counts.
+> 4. Deploy without a schedule, run once on demand, and show the logs.
+> 5. Move the weekly cron from `f1_ingest` to `f1_transform`: `update_flight(schedule_cron = "0 6 * 3-12 1")` on `f1_transform` and `update_flight(schedule_cron = "")` on `f1_ingest`, so there is exactly one scheduled entrypoint and it runs the full pipeline. Confirm the cron is UTC.
+
+**Validation:** the run logs show `@flight-run upstream ok ... upstream_status=SUCCEEDED` (the chained `f1_ingest` run), then one `models ok effect=model:sql/...` line per model file, then `verify ok` with row counts (e.g. `race_results` ≈ 1.9k rows across four seasons). `list_flights` shows the schedule ACTIVE on `f1_transform` and cleared on `f1_ingest`. Run it a second time and confirm the counts are unchanged.
+
+---
+
+## Step 5. Validate the serving queries
 
 A good Dive starts with a correct query (the create-dive skill's rule). Have Vibe CLI write and run the exact queries the Dive will use, against fully qualified names:
 
@@ -393,19 +417,19 @@ A good Dive starts with a correct query (the create-dive skill's rule). Have Vib
 
 ---
 
-## Step 5. Create the F1 analytics Guide in MotherDuck
+## Step 6. Create the F1 analytics Guide in MotherDuck
 
 Before building the Dive, capture the data model as a MotherDuck **Guide** so ad-hoc queries (and later the Dive's AI Chat) are answered against the same definitions instead of re-derived each time. Per the `motherduck-manage-guides` skill: put domain knowledge under a shallow descriptive topic, default new Guides to `access = 'user'`, and attach `references` to the catalog objects the Guide governs so agents discover it at the right time.
 
 Prompt for Vibe CLI:
 
-> Using the `motherduck-manage-guides` skill, create a Guide titled "F1 analytics data model" under topic `f1-analytics` with `access = 'user'`. Attach catalog references to the `f1_analytics` database and its `staging`/`analytics` tables, plus the `f1_ingest` Flight. The Guide must contain: (1) the endpoint → raw → staging → analytics lineage from section 4; (2) table grains and keys — `driver_standings`/`team_standings` PK `(season, position)`, `team_stats` PK `(season, team_id)`, `race_results` PK `(season, round, driver_id)` with **nullable** `position` (DNF/DSQ/NC are real rows), `race_schedule` PK `(season, round)`; (3) the join rule — always join on `(season, driver_id)` / `(season, team_id)`, never on names; (4) business definitions — Grand Prix points 25-18-15-12-10-8-6-4-2-1, sprint points 8-7-6-5-4-3-2-1 on sprint weekends, fastest-lap bonus point abolished from 2025 (it existed 2019–2024, which is why summing historical race results can drift from the official standings), the shortened-race points scale, `team_standings.points` is the official constructors' table (ingested, not derived), `team_stats` championship counts are all-time titles, `retired`, `grid_position = 0` (pit-lane start), `time_s`/`gap_s` semantics, `completed_flag`; (5) conventions — always filter by `season`, fully qualified `"f1_analytics"."analytics"."table"` names, read-only ad-hoc queries; (6) the four validated example queries from section 4. Validate every referenced object and every SQL snippet against the live database before saving.
+> Using the `motherduck-manage-guides` skill, create a Guide titled "F1 analytics data model" under topic `f1-analytics` with `access = 'user'`. Attach catalog references to the `f1_analytics` database and its `staging`/`analytics` tables, plus the `f1_ingest` and `f1_transform` Flights. The Guide must contain: (1) the endpoint → raw → staging → analytics lineage from section 4; (2) table grains and keys — `driver_standings`/`team_standings` PK `(season, position)`, `team_stats` PK `(season, team_id)`, `race_results` PK `(season, round, driver_id)` with **nullable** `position` (DNF/DSQ/NC are real rows), `race_schedule` PK `(season, round)`; (3) the join rule — always join on `(season, driver_id)` / `(season, team_id)`, never on names; (4) business definitions — Grand Prix points 25-18-15-12-10-8-6-4-2-1, sprint points 8-7-6-5-4-3-2-1 on sprint weekends, fastest-lap bonus point abolished from 2025 (it existed 2019–2024, which is why summing historical race results can drift from the official standings), the shortened-race points scale, `team_standings.points` is the official constructors' table (ingested, not derived), `team_stats` championship counts are all-time titles, `retired`, `grid_position = 0` (pit-lane start), `time_s`/`gap_s` semantics, `completed_flag`; (5) conventions — always filter by `season`, fully qualified `"f1_analytics"."analytics"."table"` names, read-only ad-hoc queries; (6) the four validated example queries from section 4. Validate every referenced object and every SQL snippet against the live database before saving.
 
 **Validation:** `list_guides` shows the `f1-analytics` topic, `get_guide` returns the content with references resolving to the `f1_analytics` tables, and `get_query_guide` surfaces the Guide when answering a data question.
 
 ---
 
-## Step 6. Build the Dive
+## Step 7. Build the Dive
 
 Now the serving layer: an interactive dashboard over the analytics tables.
 
@@ -431,9 +455,9 @@ Prompt for Vibe CLI:
 
 ---
 
-## Step 7. Add the conversational layer
+## Step 8. Add the conversational layer
 
-The Dive's **AI Chat** turns the dashboard into a conversational analytics surface: it sees the Dive's queries, data, and current filters, so it can answer questions with SQL over the durable tables instead of refetching an API per question. This is why Step 6's plain-language titles and the Dive description matter: they are what the chat reasons over.
+The Dive's **AI Chat** turns the dashboard into a conversational analytics surface: it sees the Dive's queries, data, and current filters, so it can answer questions with SQL over the durable tables instead of refetching an API per question. This is why Step 7's plain-language titles and the Dive description matter: they are what the chat reasons over.
 
 **Before relying on it:** verify AI Chat is enabled for your MotherDuck workspace — it is a plan/organization feature, not a property of the Dive itself. If it is disabled, the Dive works normally and you lose only the conversational layer; check with your workspace settings rather than debugging the Dive. Ask it the kinds of questions a dashboard viewer would ask:
 
@@ -445,11 +469,11 @@ No separate LLM API key and no agent process to run: the conversational layer is
 
 ---
 
-## Step 8. Publish
+## Step 9. Publish
 
 > Validate the Dive once more end to end (both themes, empty/error states, exports), then promote it from Draft to Ready.
 
-Only an admin can mark a Dive Endorsed; a Ready Dive is your finished product. If you later want teammates to trigger `f1_ingest` from a button, that is the Dive write-back pattern (`useRunFlight` plus a `RUN` grant on the Flight), but it is optional and out of scope here.
+Only an admin can mark a Dive Endorsed; a Ready Dive is your finished product. If you later want teammates to trigger `f1_transform` from a button (which chains the ingest), that is the Dive write-back pattern (`useRunFlight` plus a `RUN` grant on the Flight), but it is optional and out of scope here.
 
 ---
 
@@ -468,6 +492,6 @@ Only an admin can mark a Dive Endorsed; a Ready Dive is your finished product. I
 
 ## 7. Where to go next
 
-- Add a **write-back button** that reruns `f1_ingest` from the Dive (`useRunFlight`) for an instant refresh after a race.
+- Add a **write-back button** that reruns `f1_transform` from the Dive (`useRunFlight`) for an instant refresh after a race — it chains `f1_ingest`, so one click refreshes the whole pipeline.
 - Add **lap times and pit stops** to raw and staging, and a strategy section to the Dive.
 - Move from a personal Dive to the **embedded Dive / CFA** path (`motherduck-build-cfa-app`) if this ever becomes a multi-customer product: per-customer databases, service accounts, and embed sessions.

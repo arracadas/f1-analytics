@@ -4,14 +4,17 @@ Formula 1 statistics and analytics on MotherDuck.
 
 ## Pipeline
 
-`f1api.dev → Flight (f1_ingest) → raw → staging → analytics → Dive`
+`f1api.dev → Flight (f1_ingest) → raw → Flight (f1_transform) → staging → analytics → Dive`
 
 1. **Source** — the [f1api.dev](https://f1api.dev) REST API. Base URL is configured via `F1_BASE_URL` (see `.env.example`).
-2. **Flight** — `flights/f1_ingest/flight.py` pulls API endpoints and lands them in `f1_analytics.raw` with minimal transformation. `chart.mmd` is the Flight Explainer chart (kept outside the source).
-3. **raw** — `sql/raw/`: landing DDL / CTAS into `f1_analytics.raw`.
-4. **staging** — `sql/staging/`: typed, deduplicated models named per source entity, promoted into `f1_analytics.staging`.
-5. **analytics** — `sql/analytics/`: final serving tables in `f1_analytics.analytics`, tracked in `model_manifest.yml`.
-6. **Dive** — `dives/f1_analytics_dive.tsx`: React Dive (default export) querying the analytics schema.
+2. **Ingest Flight** — `flights/f1_ingest/flight.py` pulls the API endpoints and lands them in `f1_analytics.raw` with minimal transformation. `chart.mmd` is the Flight Explainer chart (kept outside the source).
+3. **raw** — landed by `f1_ingest` itself (bootstrap CTAS + INSERT from staged JSON); `sql/raw/` is intentionally empty of SQL files.
+4. **Transform Flight** — `flights/f1_transform/flight.py` always chains after `f1_ingest` (`MD_RUN_FLIGHT` + poll), clones this repo, and runs the model files in `sql/`.
+5. **staging** — `sql/staging/`: typed, deduplicated models named per source entity, promoted into `f1_analytics.staging`.
+6. **analytics** — `sql/analytics/`: final serving tables in `f1_analytics.analytics`, tracked in `model_manifest.yml`.
+7. **Dive** — `dives/f1_analytics_dive.tsx`: React Dive (default export) querying the analytics schema.
+
+The weekly Monday 06:00 UTC cron lives on `f1_transform`, so the scheduled run covers the whole pipeline. Run it on demand with `motherduck flight run flights/f1_transform`; backfill a season with `motherduck flight run flights/f1_ingest --config '{"season":"YYYY"}'`.
 
 ## Layout
 
@@ -21,9 +24,13 @@ f1-analytics/
 ├── .env                        # local only, gitignored — F1_BASE_URL
 ├── .env.example                # committed template: F1_BASE_URL only
 ├── flights/
-│   └── f1_ingest/
-│       ├── flight.py           # single-file Python job, def main()
-│       ├── requirements.txt    # pinned deps (duckdb pinned to MotherDuck-supported version)
+│   ├── f1_ingest/
+│   │   ├── flight.py           # single-file Python job, def main()
+│   │   ├── requirements.txt    # pinned deps (duckdb pinned to MotherDuck-supported version)
+│   │   └── chart.mmd           # Flight Explainer mermaid chart
+│   └── f1_transform/
+│       ├── flight.py           # chains f1_ingest, runs sql/staging + sql/analytics from this repo
+│       ├── requirements.txt    # pinned duckdb only
 │       └── chart.mmd           # Flight Explainer mermaid chart
 ├── sql/
 │   ├── raw/                    # raw landing DDL (minimal transformation)
@@ -39,7 +46,8 @@ f1-analytics/
 motherduck login                                   # authenticate the CLI
 cp .env.example .env                               # local config, never committed
 motherduck flight push flights/f1_ingest          # publish the ingestion Flight
-motherduck query --file sql/raw/<model>.sql        # run SQL models against f1_analytics
+motherduck flight push flights/f1_transform       # publish the transform Flight (chained)
+motherduck flight run flights/f1_transform        # run the full pipeline on demand (raw → staging → analytics)
 motherduck dive push dives/f1_analytics_dive.tsx   # publish the Dive
 ```
 
