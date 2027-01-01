@@ -1,14 +1,99 @@
 # Model manifest for the f1_analytics database.
 # Each model is a standalone SQL file under sql/<stage>/ and records its
 # dependencies, materialization, and target stage here.
-database: f1_analytics
+#
+# Every model is a FULL REBUILD (CREATE OR REPLACE TABLE + INSERT ... SELECT
+# in a single transaction): F1 data is tiny and republished per race, so there
+# is no incremental logic. Run order = depends_on order (staging before analytics).
+project:
+  name: f1_analytics
+  default_database: f1_analytics
 
-# Example entry once models are authored:
-# models:
-#   - name: stg_races
-#     stage: staging
-#     file: sql/staging/stg_races.sql
-#     materialization: table
-#     depends_on:
-#       - raw.races
-models: []
+models:
+  - name: stg_drivers
+    path: sql/staging/stg_drivers.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.drivers
+    depends_on: [raw.drivers]
+
+  - name: stg_teams
+    path: sql/staging/stg_teams.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.teams
+    depends_on: [raw.teams]
+
+  - name: stg_driver_standings
+    path: sql/staging/stg_driver_standings.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.driver_standings
+    depends_on: [raw.driver_standings]
+
+  - name: stg_constructors_standings
+    path: sql/staging/stg_constructors_standings.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.constructors_standings
+    depends_on: [raw.constructors_standings]
+
+  - name: stg_race_results
+    path: sql/staging/stg_race_results.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.race_results
+    depends_on: [raw.race_results]
+
+  - name: stg_race_schedule
+    path: sql/staging/stg_race_schedule.sql
+    stage: staging
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: staging.race_schedule
+    depends_on: [raw.race_schedule]
+
+  - name: driver_standings
+    path: sql/analytics/driver_standings.sql
+    stage: analytics
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: analytics.driver_standings
+    depends_on: [stg_driver_standings, stg_drivers, stg_teams]
+
+  - name: team_stats
+    path: sql/analytics/team_stats.sql
+    stage: analytics
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: analytics.team_stats
+    depends_on: [stg_teams]
+
+  - name: team_standings
+    path: sql/analytics/team_standings.sql
+    stage: analytics
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: analytics.team_standings
+    depends_on: [stg_constructors_standings, stg_teams]
+
+  - name: race_results
+    path: sql/analytics/race_results.sql
+    stage: analytics
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: analytics.race_results
+    depends_on: [stg_race_results, stg_race_schedule, stg_drivers, stg_teams]
+
+  - name: race_schedule
+    path: sql/analytics/race_schedule.sql
+    stage: analytics
+    materialization: table        # full rebuild
+    database: f1_analytics
+    target: analytics.race_schedule
+    depends_on: [stg_race_schedule]
