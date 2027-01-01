@@ -5,7 +5,7 @@
 import { useMemo, useState } from "react";
 import { useDiveState, useSQLQuery } from "@motherduck/react-sql-query";
 import { CartesianGrid, Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
-import { CalendarClock, Check, Download, Moon, Sun } from "lucide-react";
+import { ArrowDown, ArrowUp, CalendarClock, Check, Download, Info, Minus, Moon, Sun } from "lucide-react";
 
 export const REQUIRED_DATABASES = [{ type: "database", path: "md:f1_analytics", alias: "f1_analytics" }];
 
@@ -16,17 +16,26 @@ const THEMES = {
   light: {
     canvas: "#f4f5f7", text: "#101418", muted: "#5b6470", grid: "#dde1e6",
     accent: "#0e7490", skeleton: "#e6e9ec", control: "#ffffff", border: "#d5dae0",
-    danger: "#b42318",
+    danger: "#b42318", good: "#15803d",
     lines: ["#0e7490", "#d97706", "#7c3aed", "#16a34a", "#db2777"],
   },
   dark: {
     canvas: "#0b0e11", text: "#eef2f5", muted: "#8b95a1", grid: "#232a31",
     accent: "#22d3ee", skeleton: "#1a2027", control: "#141a20", border: "#2b333c",
-    danger: "#ff8a7a",
+    danger: "#ff8a7a", good: "#4ade80",
     lines: ["#22d3ee", "#fbbf24", "#a78bfa", "#4ade80", "#f472b6"],
   },
 };
 type Theme = typeof THEMES.light;
+
+// Team color chips stand in for logos: the Dive runtime blocks external
+// images, and team logos are third-party marks we must not reproduce.
+const TEAM_COLORS: Record<string, string> = {
+  mercedes: "#27f4d2", ferrari: "#e8002d", red_bull: "#3671c6", rb: "#6692ff",
+  mclaren: "#ff8000", aston_martin: "#229971", alpine: "#0093cc", williams: "#64c4ff",
+  sauber: "#52e252", haas: "#b6babd", alfa: "#c92d4b", alphatauri: "#2b4562",
+  audi: "#d5001c", cadillac: "#d4af37",
+};
 
 const N = (value: unknown): number => (value == null ? 0 : Number(value));
 const rowsOf = (query: { data?: unknown }) => (Array.isArray(query.data) ? query.data : []);
@@ -69,12 +78,36 @@ function SectionTitle({ theme, children }: { theme: Theme; children: React.React
   );
 }
 
+// Deterministic fallback if the AI query is capped/disabled (prompt() returns NULL).
+function fallbackCommentary(rows: Record<string, unknown>[], seasonId: number): string {
+  if (!rows.length) return "";
+  const byDriver = new Map<string, { name: string; byRound: Map<number, number> }>();
+  for (const r of rows) {
+    const id = asText(r.driver_id);
+    const d = byDriver.get(id) ?? { name: asText(r.driver_name), byRound: new Map() };
+    d.byRound.set(N(r.round), N(r.cum_points));
+    byDriver.set(id, d);
+  }
+  const rounds = [...new Set(rows.map((r) => N(r.round)))].sort((a, b) => a - b);
+  const mid = rounds[Math.floor(rounds.length / 2)];
+  let leader = "", bestMover = "", bestDelta = -Infinity, leaderPts = -1;
+  for (const d of byDriver.values()) {
+    const last = d.byRound.get(rounds[rounds.length - 1]) ?? 0;
+    if (last > leaderPts) { leaderPts = last; leader = d.name; }
+    const delta = last - (d.byRound.get(mid) ?? 0);
+    if (delta > bestDelta) { bestDelta = delta; bestMover = d.name; }
+  }
+  return `${leader} leads the ${seasonId} championship with ${leaderPts} race points` +
+    (bestMover ? `; ${bestMover} made the biggest move since round ${mid} (+${bestDelta} pts).` : ".");
+}
+
 export default function F1AnalyticsDive() {
   const [dark, setDark] = useState<boolean>(prefersDark());
   const theme = dark ? THEMES.dark : THEMES.light;
   const [season, setSeason] = useDiveState<number>("season", 2026);
   // Interpolate only a guarded integer into SQL; data values are never raw user input.
   const seasonId = Number.isInteger(Number(season)) && Number(season) > 1900 && Number(season) < 2200 ? Number(season) : 2026;
+  const [showTitles, setShowTitles] = useState(false);
 
   const seasons = useSQLQuery(`SELECT DISTINCT season FROM "f1_analytics"."analytics"."race_schedule" ORDER BY season DESC`);
   const freshness = useSQLQuery(`SELECT CAST(MAX(race_date) AS VARCHAR) AS as_of FROM "f1_analytics"."analytics"."race_schedule" WHERE completed_flag`);
@@ -99,7 +132,7 @@ export default function F1AnalyticsDive() {
   `);
 
   const teamStandings = useSQLQuery(`
-    SELECT position, team_name, points, wins
+    SELECT position, team_id, team_name, points, wins
     FROM "f1_analytics"."analytics"."team_standings"
     WHERE season = ${seasonId}
     ORDER BY position
@@ -107,21 +140,57 @@ export default function F1AnalyticsDive() {
 
   const cumPoints = useSQLQuery(`
     WITH top5 AS (SELECT driver_id, driver_name FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5)
-    SELECT rr."round", rr.driver_id, d.driver_name,
+    SELECT rr."round", strftime(s.race_date, '%d %b') AS race_label, rr.driver_id, d.driver_name,
            SUM(rr.points) OVER (PARTITION BY rr.driver_id ORDER BY rr."round") AS cum_points
     FROM "f1_analytics"."analytics"."race_results" rr
     JOIN top5 d ON d.driver_id = rr.driver_id
+    JOIN "f1_analytics"."analytics"."race_schedule" s ON s.season = rr.season AND s."round" = rr."round"
     WHERE rr.season = ${seasonId}
     ORDER BY rr."round", rr.driver_id
   `);
 
+  // AI commentary (server-side prompt(); NULL when capped/disabled -> JS fallback).
+  const seasonHighlights = useSQLQuery(`
+    WITH top5 AS MATERIALIZED (SELECT driver_id, driver_name, points AS final_points FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
+    series AS MATERIALIZED (
+      SELECT rr."round", CAST(s.race_date AS VARCHAR) AS race_date, d.driver_name, d.final_points,
+             SUM(rr.points) OVER (PARTITION BY rr.driver_id ORDER BY rr."round") AS cum_points
+      FROM "f1_analytics"."analytics"."race_results" rr
+      JOIN top5 d ON d.driver_id = rr.driver_id
+      JOIN "f1_analytics"."analytics"."race_schedule" s ON s.season = rr.season AND s."round" = rr."round"
+      WHERE rr.season = ${seasonId}
+    )
+    SELECT COALESCE(prompt(
+      'You are a Formula 1 commentator. Given this JSON array of rows {round, race_date, driver_name, final_points, cum_points} with cumulative race points by round for the top 5 drivers of the ${seasonId} season (final_points is the official season total), write a 2 to 3 sentence highlight reel: who led and whether they held it, who surged late, and who battled for the remaining podium spots. Use final_points for season totals. Plain text only, no markdown, no bullet points. JSON: '
+      || (SELECT to_json(LIST({"round": "round", "race_date": race_date, "driver_name": driver_name, "final_points": final_points, "cum_points": cum_points} ORDER BY "round", driver_name)) FROM series)
+    ), '') AS text
+  `);
+
+  const chartComment = useSQLQuery(`
+    WITH top5 AS MATERIALIZED (SELECT driver_id, driver_name FROM "f1_analytics"."analytics"."driver_standings" WHERE season = ${seasonId} ORDER BY position LIMIT 5),
+    series AS MATERIALIZED (
+      SELECT rr."round", d.driver_name,
+             SUM(rr.points) OVER (PARTITION BY rr.driver_id ORDER BY rr."round") AS cum_points
+      FROM "f1_analytics"."analytics"."race_results" rr
+      JOIN top5 d ON d.driver_id = rr.driver_id
+      WHERE rr.season = ${seasonId}
+    )
+    SELECT COALESCE(prompt(
+      'You are a Formula 1 commentator. Given this JSON array of rows {round, driver_name, cum_points} with cumulative race points by round for the top 5 drivers of the ${seasonId} season, write one or two sentences about the shape of the title fight: who controlled the early rounds, who closed the gap late, and where the decisive swings happened. Plain text only, no markdown. JSON: '
+      || (SELECT to_json(LIST({"round": "round", "driver_name": driver_name, "cum_points": cum_points} ORDER BY "round", driver_name)) FROM series)
+    ), '') AS text
+  `);
+
   const latestResults = useSQLQuery(`
     SELECT rr."round", rr.race_name, CAST(rr.race_date AS VARCHAR) AS race_date, rr.position,
-           rr.grid_position, rr.finishing_time, rr.driver_name, rr.team_name, rr.points, rr.retired
+           rr.grid_position, rr.finishing_time, rr.driver_name, rr.team_name, rr.points, s.circuit
     FROM "f1_analytics"."analytics"."race_results" rr
+    JOIN "f1_analytics"."analytics"."race_schedule" s ON s.season = rr.season AND s."round" = rr."round"
     WHERE rr.season = ${seasonId}
       AND rr."round" = (SELECT MAX("round") FROM "f1_analytics"."analytics"."race_schedule" WHERE season = ${seasonId} AND completed_flag)
-    ORDER BY rr.position NULLS LAST, rr.driver_name
+      AND rr.position IS NOT NULL
+    ORDER BY rr.position
+    LIMIT 10
   `);
 
   const schedule = useSQLQuery(`
@@ -131,7 +200,7 @@ export default function F1AnalyticsDive() {
     ORDER BY "round"
   `);
 
-  const anyFetching = [kpis, driverStandings, teamStandings, cumPoints, latestResults, schedule].some((q) => q.isFetching);
+  const anyFetching = [kpis, driverStandings, teamStandings, cumPoints, seasonHighlights, chartComment, latestResults, schedule].some((q) => q.isFetching);
 
   const k = rowsOf(kpis)[0] ?? {};
   const kpiItems = [
@@ -145,12 +214,12 @@ export default function F1AnalyticsDive() {
     points: N(r.points), cc: N(r.constructors_championships), dc: N(r.drivers_championships),
   }));
   const teamRows = rowsOf(teamStandings).map((r) => ({
-    position: N(r.position), team: asText(r.team_name), points: N(r.points), wins: N(r.wins),
+    position: N(r.position), teamId: asText(r.team_id), team: asText(r.team_name), points: N(r.points), wins: N(r.wins),
   }));
   const resultRows = rowsOf(latestResults).map((r) => ({
-    position: r.position == null ? null : N(r.position), grid: N(r.grid_position),
+    position: N(r.position), grid: N(r.grid_position),
     time: asText(r.finishing_time) || "—", driver: asText(r.driver_name), team: asText(r.team_name),
-    points: N(r.points), retired: !!r.retired,
+    points: N(r.points),
   }));
   const latestMeta = rowsOf(latestResults)[0] ?? {};
   const scheduleRows = rowsOf(schedule).map((r) => ({
@@ -166,7 +235,7 @@ export default function F1AnalyticsDive() {
       const round = N(r.round);
       const id = asText(r.driver_id);
       names.set(id, asText(r.driver_name));
-      const row = byRound.get(round) ?? { round };
+      const row = byRound.get(round) ?? { round, label: asText(r.race_label) };
       row[id] = N(r.cum_points);
       byRound.set(round, row);
     }
@@ -176,6 +245,10 @@ export default function F1AnalyticsDive() {
   const lineIds = [...chartData.names.keys()];
 
   const asOf = asText(rowsOf(freshness)[0]?.as_of);
+  const aiHighlights = asText(rowsOf(seasonHighlights)[0]?.text);
+  const highlights = aiHighlights || fallbackCommentary(rowsOf(cumPoints) as Record<string, unknown>[], seasonId);
+  const aiChart = asText(rowsOf(chartComment)[0]?.text);
+  const chartNote = aiChart || fallbackCommentary(rowsOf(cumPoints) as Record<string, unknown>[], seasonId);
 
   const [exportError, setExportError] = useState<string | null>(null);
   async function exportStandings() {
@@ -218,6 +291,15 @@ export default function F1AnalyticsDive() {
         </div>
       </header>
 
+      <section aria-label="Season highlights" className="mt-4 border-l-2 pl-3" style={{ borderColor: theme.accent }}>
+        <p className="text-xs uppercase tracking-widest" style={{ color: theme.muted }}>
+          Season highlights · {aiHighlights ? "AI-generated" : "auto-summary"}
+        </p>
+        {seasonHighlights.isPending ? <Skeleton theme={theme} height={20} /> : (
+          <p className="mt-1 text-sm" style={{ color: theme.text }}>{highlights}</p>
+        )}
+      </section>
+
       <section aria-label="Key metrics" className="mt-6 grid grid-cols-2 gap-4 md:grid-cols-3">
         {kpiItems.map((item) => (
           <div key={item.label} className="border-l-2 pl-3" style={{ borderColor: theme.accent }}>
@@ -237,7 +319,26 @@ export default function F1AnalyticsDive() {
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
         <section aria-label="Driver standings">
           <div className="mb-2 flex items-center justify-between gap-2">
-            <SectionTitle theme={theme}>Driver standings · points ({seasonId})</SectionTitle>
+            <div className="relative flex items-center gap-2">
+              <SectionTitle theme={theme}>Driver standings · points ({seasonId})</SectionTitle>
+              <button
+                aria-label="What are WCC and WDC titles?" aria-expanded={showTitles}
+                onClick={() => setShowTitles((v) => !v)}
+                className="inline-flex h-6 w-6 items-center justify-center rounded-full border focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+                style={{ background: theme.control, color: theme.muted, borderColor: theme.border }}
+              >
+                <Info size={13} />
+              </button>
+              {showTitles && (
+                <div role="dialog" aria-label="Championship titles definitions"
+                  className="p-3 text-xs shadow-lg"
+                  style={{ position: "absolute", top: "100%", left: 0, zIndex: 20, width: 260, background: theme.control, color: theme.text, border: `1px solid ${theme.border}`, borderRadius: 4 }}>
+                  <p><strong>WCC titles</strong> — World Constructors&apos; Championships won by this team, all-time.</p>
+                  <p className="mt-1"><strong>WDC titles</strong> — World Drivers&apos; Championships won by the drivers of this team, all-time.</p>
+                  <p className="mt-2" style={{ color: theme.muted }}>All-time counts as of {seasonId}, from the teams endpoint.</p>
+                </div>
+              )}
+            </div>
             <Control theme={theme} onClick={exportStandings} disabled={driverStandings.isPending}>
               <Download size={16} /> CSV
             </Control>
@@ -285,7 +386,10 @@ export default function F1AnalyticsDive() {
                   {teamRows.map((r) => (
                     <tr key={r.position} style={{ borderBottom: `1px solid ${theme.grid}` }}>
                       <td style={{ ...cell }} className="tabular-nums">{r.position}</td>
-                      <td style={cell}>{r.team}</td>
+                      <td style={cell}>
+                        <span aria-hidden style={{ display: "inline-block", width: 10, height: 10, borderRadius: 2, background: TEAM_COLORS[r.teamId] ?? theme.accent, marginRight: 8 }} />
+                        {r.team}
+                      </td>
                       <td style={{ ...cell, textAlign: "right" }} className="tabular-nums font-semibold">{r.points}</td>
                       <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.wins}</td>
                     </tr>
@@ -298,14 +402,18 @@ export default function F1AnalyticsDive() {
       </div>
 
       <section aria-label="Cumulative points by round" className="mt-8">
-        <SectionTitle theme={theme}>Cumulative points by round · top 5 drivers ({seasonId})</SectionTitle>
+        <SectionTitle theme={theme}>Cumulative points by race date · top 5 drivers ({seasonId})</SectionTitle>
         <SectionState query={cumPoints} theme={theme} height={260} empty={`No race results for ${seasonId}.`}>
           <ResponsiveContainer width="100%" height={260}>
             <LineChart data={chartData.data} margin={{ left: 4, right: 8, top: 8, bottom: 0 }}>
               <CartesianGrid strokeDasharray="3 3" stroke={theme.grid} />
-              <XAxis dataKey="round" fontSize={11} stroke={theme.muted} tickLine={false} />
+              <XAxis dataKey="label" fontSize={11} stroke={theme.muted} tickLine={false} minTickGap={24} />
               <YAxis fontSize={11} stroke={theme.muted} tickLine={false} width={44} tickFormatter={(v) => String(Math.round(N(v)))} />
               <Tooltip
+                labelFormatter={(label, payload) => {
+                  const p = payload?.[0]?.payload as Record<string, unknown> | undefined;
+                  return p ? `Round ${String(p.round)} · ${String(label)}` : String(label);
+                }}
                 formatter={(v, name) => [String(v), chartData.names.get(String(name)) ?? String(name)]}
                 contentStyle={{ background: theme.control, borderColor: theme.border, color: theme.text, borderRadius: 2 }}
               />
@@ -316,13 +424,21 @@ export default function F1AnalyticsDive() {
             </LineChart>
           </ResponsiveContainer>
         </SectionState>
+        {chartComment.isPending ? <Skeleton theme={theme} height={18} /> : (
+          <p className="mt-2 text-xs" style={{ color: theme.muted }}>
+            {aiChart ? "AI comment · " : "Auto comment · "}{chartNote}
+          </p>
+        )}
       </section>
 
       <div className="mt-8 grid gap-8 lg:grid-cols-2">
         <section aria-label="Latest race results">
           <SectionTitle theme={theme}>
-            Latest race results · round {N(latestMeta.round) || "—"} {asText(latestMeta.race_name)} {asText(latestMeta.race_date)}
+            Latest race results · round {N(latestMeta.round) || "—"} {asText(latestMeta.race_name)} · top 10 finishers
           </SectionTitle>
+          <p className="mb-2 text-xs" style={{ color: theme.muted }}>
+            {asText(latestMeta.circuit)}{asText(latestMeta.race_date) ? ` · ${asText(latestMeta.race_date)}` : ""}
+          </p>
           <SectionState query={latestResults} theme={theme} height={280} empty="No completed race yet this season.">
             <div className="overflow-x-auto">
               <table className="w-full text-sm">
@@ -330,21 +446,32 @@ export default function F1AnalyticsDive() {
                   <tr style={{ borderBottom: `1px solid ${theme.border}` }}>
                     <th style={headCell}>Pos</th><th style={headCell}>Driver</th><th style={headCell}>Team</th>
                     <th style={{ ...headCell, textAlign: "right" }}>Grid</th><th style={headCell}>Time</th>
-                    <th style={{ ...headCell, textAlign: "right" }}>Points</th><th style={headCell}>Status</th>
+                    <th style={{ ...headCell, textAlign: "right" }}>Points</th><th style={{ ...headCell, textAlign: "right" }}>Δ Pos</th>
                   </tr>
                 </thead>
                 <tbody>
-                  {resultRows.map((r, i) => (
-                    <tr key={`${r.driver}-${i}`} style={{ borderBottom: `1px solid ${theme.grid}` }}>
-                      <td style={{ ...cell }} className="tabular-nums">{r.position ?? "DNF"}</td>
-                      <td style={cell}>{r.driver}</td>
-                      <td style={{ ...cell, color: theme.muted }}>{r.team}</td>
-                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.grid}</td>
-                      <td style={{ ...cell }} className="tabular-nums">{r.time}</td>
-                      <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.points}</td>
-                      <td style={cell}>{r.retired ? <span style={{ color: theme.danger }}>Retired</span> : <span style={{ color: theme.muted }}>Finished</span>}</td>
-                    </tr>
-                  ))}
+                  {resultRows.map((r, i) => {
+                    const change = r.grid === 0 ? null : r.grid - r.position;
+                    return (
+                      <tr key={`${r.driver}-${i}`} style={{ borderBottom: `1px solid ${theme.grid}` }}>
+                        <td style={{ ...cell }} className="tabular-nums">{r.position}</td>
+                        <td style={cell}>{r.driver}</td>
+                        <td style={{ ...cell, color: theme.muted }}>{r.team}</td>
+                        <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.grid === 0 ? "PL" : r.grid}</td>
+                        <td style={{ ...cell }} className="tabular-nums">{r.time}</td>
+                        <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">{r.points}</td>
+                        <td style={{ ...cell, textAlign: "right" }} className="tabular-nums">
+                          {change === null ? "—" : change === 0 ? (
+                            <span className="inline-flex items-center gap-1" style={{ color: theme.muted }}><Minus size={14} />0</span>
+                          ) : change > 0 ? (
+                            <span className="inline-flex items-center gap-1" style={{ color: theme.good }}><ArrowUp size={14} />+{change}</span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1" style={{ color: theme.danger }}><ArrowDown size={14} />{change}</span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
