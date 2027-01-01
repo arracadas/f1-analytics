@@ -1,0 +1,11 @@
+{
+  "id": "86deb465-f920-47bd-ba2c-222ab18a34c4",
+  "name": "f1_transform",
+  "version": 2,
+  "config": {
+    "upstream_flight_id": "cd4a4d66-9a5e-48e5-817c-67c529d9fb60",
+    "season": "",
+    "repo_url": "https://github.com/arracadas/f1-analytics.git",
+    "repo_ref": "main"
+  }
+}

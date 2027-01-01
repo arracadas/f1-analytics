@@ -1,0 +1,5 @@
+flowchart TD
+    config[Read config and connect to MotherDuck]:::step --> upstream[Run upstream f1_ingest and wait for SUCCEEDED]:::extract
+    upstream --> clone[Shallow-clone the repo at the configured ref]:::extract
+    clone --> models[Run sql/staging then sql/analytics models]:::transform
+    models --> verify{All analytics tables non-empty}:::check
