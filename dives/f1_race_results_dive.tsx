@@ -209,11 +209,11 @@ export default function F1RaceResultsDive() {
     >
       {r.img
         ? (
-          <span style={{ display: "block", height: 96, overflow: "hidden", borderRadius: 2, background: theme.skeleton }}>
-            <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 120, overflow: "hidden", borderRadius: 2, background: theme.skeleton }}>
+            <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto", objectFit: "contain", display: "block" }} />
           </span>
         )
-        : <Skeleton theme={theme} height={96} />}
+        : <Skeleton theme={theme} height={120} />}
       <span className="mt-2 flex items-center justify-between gap-2" style={{ display: "flex" }}>
         <span className="text-xs font-semibold tabular-nums" style={{ color: theme.accent, fontFamily: FONT_MONO }}>R{r.round}</span>
         {r.completed
@@ -267,28 +267,27 @@ export default function F1RaceResultsDive() {
         </div>
       </header>
 
-      <section aria-label="Race cards" className="mt-6">
+      <div className="mt-6" style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(340px, 1fr))", gap: 24, alignItems: "start" }}>
+      <section aria-label="Race cards">
         <SectionTitle theme={theme}>Races · {seasonId} — select a card for the top 10</SectionTitle>
         <SectionState query={rounds} theme={theme} height={220} empty={`No schedule for ${seasonId}.`}>
           {images.isError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>Could not load circuit images: {String(images.error)}</p>}
-          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 24 }}>
-            {columns.map((col) => (
-              <div key={col.label}>
-                <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
-                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
-                  {col.rows.map(renderCard)}
-                </div>
+          {columns.map((col) => (
+            <div key={col.label} className="mb-6">
+              <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16 }}>
+                {col.rows.map(renderCard)}
               </div>
-            ))}
-          </div>
+            </div>
+          ))}
         </SectionState>
       </section>
 
-      <section aria-label="Selected race top 10" className="mt-8">
+      <section aria-label="Selected race top 10" style={{ position: "sticky", top: 16 }}>
         {roundId === 0 ? (
           <>
             <SectionTitle theme={theme}>Top 10 · selected race</SectionTitle>
-            <p className="text-sm" style={{ color: theme.muted }}>Select a race card above to see its top 10 finishers.</p>
+            <p className="text-sm" style={{ color: theme.muted }}>Select a race card to see its top 10 finishers here.</p>
           </>
         ) : (
           <>
@@ -344,6 +343,7 @@ export default function F1RaceResultsDive() {
           </>
         )}
       </section>
+      </div>
     </main>
   );
 }
