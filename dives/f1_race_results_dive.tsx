@@ -271,11 +271,11 @@ export default function F1RaceResultsDive() {
         <SectionTitle theme={theme}>Races · {seasonId} — select a card for the top 10</SectionTitle>
         <SectionState query={rounds} theme={theme} height={220} empty={`No schedule for ${seasonId}.`}>
           {images.isError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>Could not load circuit images: {String(images.error)}</p>}
-          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
+          <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(300px, 1fr))", gap: 24 }}>
             {columns.map((col) => (
               <div key={col.label}>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(220px, 1fr))", gap: 16 }}>
                   {col.rows.map(renderCard)}
                 </div>
               </div>
