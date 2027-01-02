@@ -209,7 +209,7 @@ export default function F1RaceResultsDive() {
     >
       {r.img
         ? (
-          <span style={{ display: "block", overflow: "hidden", margin: "-12px -12px 8px", borderRadius: "2px 2px 0 0", background: theme.skeleton }}>
+          <span style={{ display: "block", overflow: "hidden", margin: "0 0 8px", borderRadius: 2, background: theme.skeleton }}>
             <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: "auto", display: "block" }} />
           </span>
         )
@@ -275,7 +275,7 @@ export default function F1RaceResultsDive() {
           {columns.map((col) => (
             <div key={col.label} className="mb-6">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(200px, 1fr))", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 180px))", gap: 16 }}>
                 {col.rows.map(renderCard)}
               </div>
             </div>
