@@ -209,8 +209,8 @@ export default function F1RaceResultsDive() {
     >
       {r.img
         ? (
-          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 170, overflow: "hidden", margin: "-12px -12px 8px", borderRadius: "2px 2px 0 0", background: theme.skeleton }}>
-            <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto", objectFit: "contain", display: "block" }} />
+          <span style={{ display: "block", overflow: "hidden", margin: "-12px -12px 8px", borderRadius: "2px 2px 0 0", background: theme.skeleton }}>
+            <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: "auto", display: "block" }} />
           </span>
         )
         : <Skeleton theme={theme} height={170} />}
@@ -283,8 +283,8 @@ export default function F1RaceResultsDive() {
         </SectionState>
       </section>
 
-      <div>
-      <section aria-label="Selected race top 10" style={{ position: "sticky", top: 16 }}>
+      <div style={{ position: "sticky", top: 16 }}>
+      <section aria-label="Selected race top 10">
         {roundId === 0 ? (
           <>
             <SectionTitle theme={theme}>Top 10 · selected race</SectionTitle>
