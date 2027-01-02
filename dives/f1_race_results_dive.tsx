@@ -196,42 +196,44 @@ export default function F1RaceResultsDive() {
   const headCell = { ...cell, color: theme.muted, fontWeight: 400, textAlign: "left" as const };
 
   const renderCard = (r: typeof roundRows[number]) => (
-    <div
+    <button
       key={r.round}
-      role="button"
-      tabIndex={0}
+      type="button"
       aria-pressed={r.round === roundId}
       onClick={() => setSelectedRound(r.round === roundId ? 0 : r.round)}
-      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); setSelectedRound(r.round === roundId ? 0 : r.round); } }}
-      className="border p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
+      className="block w-full border p-3 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-500"
       style={{
         background: theme.control, borderColor: r.round === roundId ? theme.accent : theme.border,
         borderRadius: 2, cursor: "pointer", minHeight: 44,
       }}
     >
       {r.img
-        ? <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: 96, objectFit: "cover", borderRadius: 2, display: "block" }} />
+        ? (
+          <span style={{ display: "block", height: 96, overflow: "hidden", borderRadius: 2, background: theme.skeleton }}>
+            <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ width: "100%", height: "100%", objectFit: "cover", display: "block" }} />
+          </span>
+        )
         : <Skeleton theme={theme} height={96} />}
-      <div className="mt-2 flex items-center justify-between gap-2">
+      <span className="mt-2 flex items-center justify-between gap-2" style={{ display: "flex" }}>
         <span className="text-xs font-semibold tabular-nums" style={{ color: theme.accent, fontFamily: FONT_MONO }}>R{r.round}</span>
         {r.completed
           ? <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.muted }}><Check size={13} /> Completed</span>
           : <span className="inline-flex items-center gap-1 text-xs" style={{ color: theme.accent }}><CalendarClock size={13} /> Upcoming</span>}
-      </div>
-      <p className="mt-1 text-sm font-semibold leading-snug">{r.race}</p>
-      <p className="mt-1 text-xs" style={{ color: theme.muted }}>{r.circuit}</p>
-      <p className="text-xs tabular-nums" style={{ color: theme.muted }}>
+      </span>
+      <span className="mt-1 block text-sm font-semibold leading-snug">{r.race}</span>
+      <span className="mt-1 block text-xs" style={{ color: theme.muted }}>{r.circuit}</span>
+      <span className="block text-xs tabular-nums" style={{ color: theme.muted }}>
         {r.date}{r.laps ? ` · ${r.laps} laps` : ""}
-      </p>
+      </span>
       {r.winner && (
-        <p className="mt-2 flex items-center gap-1 text-xs">
+        <span className="mt-2 flex items-center gap-1 text-xs" style={{ display: "flex" }}>
           <Trophy size={13} style={{ color: theme.accent, flexShrink: 0 }} />
           <span className="truncate">{r.winner}</span>
           <span aria-hidden style={{ display: "inline-block", width: 9, height: 9, borderRadius: 2, background: TEAM_COLORS[r.winnerTeamId] ?? theme.accent, flexShrink: 0 }} />
           <span className="truncate" style={{ color: theme.muted }}>{r.winnerTeam}</span>
-        </p>
+        </span>
       )}
-    </div>
+    </button>
   );
 
   return (
@@ -269,7 +271,7 @@ export default function F1RaceResultsDive() {
         <SectionTitle theme={theme}>Races · {seasonId} — select a card for the top 10</SectionTitle>
         <SectionState query={rounds} theme={theme} height={220} empty={`No schedule for ${seasonId}.`}>
           {images.isError && <p role="alert" className="mb-2 text-sm" style={{ color: theme.danger }}>Could not load circuit images: {String(images.error)}</p>}
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             {columns.map((col) => (
               <div key={col.label}>
                 <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
