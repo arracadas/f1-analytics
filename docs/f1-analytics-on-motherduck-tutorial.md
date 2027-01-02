@@ -58,11 +58,11 @@ f1-motherduck-analytics/
 ├── .env                        # F1_BASE_URL (local reference only)
 ├── flights/
 │   ├── f1_ingest/
-│   │   ├── flight.py           # single-file Python job, def main()
+│   │   ├── main.py             # single-file Python job, def main() (GitHub-synced entrypoint)
 │   │   ├── requirements.txt    # pinned deps incl. duckdb version from get_flight_guide
-│   │   └── chart.mmd           # Flight Explainer mermaid (lives outside flight.py)
+│   │   └── chart.mmd           # Flight Explainer mermaid (lives outside main.py)
 │   └── f1_transform/
-│       ├── flight.py           # chains f1_ingest, then runs sql/staging + sql/analytics
+│       ├── main.py             # chains f1_ingest, then runs sql/staging + sql/analytics
 │       ├── requirements.txt    # pinned duckdb only (git is preinstalled)
 │       └── chart.mmd           # Flight Explainer mermaid
 ├── sql/
@@ -292,11 +292,11 @@ Prompt for Vibe CLI:
 
 ## Step 0b. Scaffold the local project
 
-Do this **before** Step 1: the Flight Explainer requires `chart.mmd` to live outside `flight.py`, the modeling step requires standalone SQL files per model, and the Dive source needs a home. The scaffold is your version-controlled source of truth; deployment still happens through Vibe CLI's live MotherDuck connection (the files are what it reads to call `create_flight`, run the SQL, and `save_dive`).
+Do this **before** Step 1: the Flight Explainer requires `chart.mmd` to live outside `main.py`, the modeling step requires standalone SQL files per model, and the Dive source needs a home. The scaffold is your version-controlled source of truth; deployment still happens through Vibe CLI's live MotherDuck connection (the files are what it reads to call `create_flight`, run the SQL, and `save_dive`).
 
 Prompt for Vibe CLI:
 
-> Scaffold a local project named `f1-motherduck-analytics` following the structure in section 3 of this tutorial: `flights/f1_ingest/` (empty `flight.py`, `requirements.txt`, `chart.mmd` placeholder), `sql/raw/`, `sql/staging/`, `sql/analytics/`, `dives/`, plus a `README.md` describing the pipeline (f1api.dev → Flight → raw → staging → analytics → Dive) and a `.env.example` containing only `F1_BASE_URL=https://f1api.dev/api`. No secrets, no tokens, no keys in any committed file. Initialize git and make an initial commit.
+> Scaffold a local project named `f1-motherduck-analytics` following the structure in section 3 of this tutorial: `flights/f1_ingest/` (empty `main.py`, `requirements.txt`, `chart.mmd` placeholder), `sql/raw/`, `sql/staging/`, `sql/analytics/`, `dives/`, plus a `README.md` describing the pipeline (f1api.dev → Flight → raw → staging → analytics → Dive) and a `.env.example` containing only `F1_BASE_URL=https://f1api.dev/api`. No secrets, no tokens, no keys in any committed file. Initialize git and make an initial commit.
 
 **Validation:** the tree matches section 3, `git log` shows the initial commit, and `grep -ri "token\|key\|secret" .` (excluding `.git`) finds nothing sensitive.
 
@@ -395,7 +395,7 @@ The model files in `sql/` need a runner, and the pipeline should have a single e
 
 Prompt for Vibe CLI:
 
-> Read the Flight guide with `get_flight_guide` first. Create a second Flight named `f1_transform` in `flights/f1_transform/` (single-file `flight.py` with `def main()` and `if __name__ == "__main__": main()`, `requirements.txt` with only the pinned `duckdb` — `git` is preinstalled in the runtime — a `chart.mmd` Flight Explainer, and no schedule yet). Requirements:
+> Read the Flight guide with `get_flight_guide` first. Create a second Flight named `f1_transform` in `flights/f1_transform/` (single-file `main.py` with `def main()` and `if __name__ == "__main__": main()`, `requirements.txt` with only the pinned `duckdb` — `git` is preinstalled in the runtime — a `chart.mmd` Flight Explainer, and no schedule yet). Requirements:
 >
 > 1. No CLI arguments; all knobs come from `config`: `upstream_flight_id` (the `f1_ingest` Flight UUID), an optional `season` (forwarded to the upstream run as a per-run config override, e.g. for season backfills), `repo_url` (this public GitHub repo), and `repo_ref` (`main`). Validate config-supplied identifiers before using them.
 > 2. Each run: connect with `duckdb.connect("md:f1_analytics?attach_mode=single")`, then trigger the upstream Flight with `MD_RUN_FLIGHT(flight_id := ?::UUID, config := map(['season'], [?]))` (omit `config` entirely when no season override is set) and poll `MD_GET_FLIGHT_RUN(flight_id := ?::UUID, run_number := ?)` every ~10s until it reaches a terminal status. If the upstream run FAILED/CANCELLED or the poll times out, fail this run too. Only then `git clone --depth 1 --branch <ref>` the repo into `/tmp/` and execute `sql/staging/*.sql` then `sql/analytics/*.sql` (each sorted). Every model file is a transactional full rebuild, so the whole run is idempotent.
@@ -483,6 +483,7 @@ Only an admin can mark a Dive Endorsed; a Ready Dive is your finished product. I
 - **Unpinned `duckdb` in `requirements_txt`** is the classic Flight failure: connect fails at runtime. Pin what the guide names.
 - **Never hardcode the MotherDuck token or an API key** in Flight source or config. Tokens are injected; API keys live in MotherDuck UI secrets.
 - **Deploy Flights without a schedule first.** Schedule only after a validated run and inspected logs.
+- **GitHub Sync for Flights:** link a Flight to its repo folder with `CALL md_link_flight_to_github(flight_id := '<uuid>', github := 'owner/repo@main:flights/f1_ingest', include_config := true, include_schedule := false)` (see the Flight guide). Every push that changes the folder deploys a new version, and each version records the commit in `origin.github` plus a check run on that commit; synced fields (source, requirements, chart, and config/schedule when included) can no longer be edited via `update_flight`. The synced folder must contain the entrypoint `main.py`, `requirements.txt`, `flight.metadata.json` and `chart.mmd`. Keep `include_schedule := false` if you want the cron to stay toggleable in the console. Since synced code runs with the Flight owner's MotherDuck access, only merge reviewed PRs.
 - **Idempotency over append:** a scheduled Flight that appends will duplicate your standings every day. Replace the season partition in one transaction.
 - **Grain before gloss:** a beautiful Dive over a table with duplicate positions is worse than no dashboard at all.
 - **Never join on names.** Driver and team name spellings drift between API endpoints and seasons; the stable `driver_id`/`team_id` keys exist precisely so joins survive that drift.

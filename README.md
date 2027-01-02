@@ -7,9 +7,9 @@ Formula 1 statistics and analytics on MotherDuck.
 `f1api.dev → Flight (f1_ingest) → raw → Flight (f1_transform) → staging → analytics → Dive`
 
 1. **Source** — the [f1api.dev](https://f1api.dev) REST API. Base URL is configured via `F1_BASE_URL` (see `.env.example`).
-2. **Ingest Flight** — `flights/f1_ingest/flight.py` pulls the API endpoints and lands them in `f1_analytics.raw` with minimal transformation. `chart.mmd` is the Flight Explainer chart (kept outside the source).
+2. **Ingest Flight** — `flights/f1_ingest/main.py` pulls the API endpoints and lands them in `f1_analytics.raw` with minimal transformation. `chart.mmd` is the Flight Explainer chart (kept outside the source). Both flights are GitHub-synced (`github_link` set via `md_link_flight_to_github`), so source changes deploy from pushes to this repo.
 3. **raw** — landed by `f1_ingest` itself (bootstrap CTAS + INSERT from staged JSON); `sql/raw/` is intentionally empty of SQL files.
-4. **Transform Flight** — `flights/f1_transform/flight.py` always chains after `f1_ingest` (`MD_RUN_FLIGHT` + poll), clones this repo, and runs the model files in `sql/`.
+4. **Transform Flight** — `flights/f1_transform/main.py` always chains after `f1_ingest` (`MD_RUN_FLIGHT` + poll), clones this repo, and runs the model files in `sql/`.
 5. **staging** — `sql/staging/`: typed, deduplicated models named per source entity, promoted into `f1_analytics.staging`.
 6. **analytics** — `sql/analytics/`: final serving tables in `f1_analytics.analytics`, tracked in `model_manifest.yml`.
 7. **Dive** — `dives/f1_analytics_dive.tsx` (F1 Analytics) and `dives/f1_race_results_dive.tsx` (F1 Race Results): React Dives (default export) querying the analytics schema.
@@ -26,11 +26,11 @@ f1-analytics/
 ├── .env.example                # committed template: F1_BASE_URL only
 ├── flights/
 │   ├── f1_ingest/
-│   │   ├── flight.py           # single-file Python job, def main()
+│   │   ├── main.py             # single-file Python job, def main() (GitHub-synced entrypoint)
 │   │   ├── requirements.txt    # pinned deps (duckdb pinned to MotherDuck-supported version)
 │   │   └── chart.mmd           # Flight Explainer mermaid chart
 │   └── f1_transform/
-│       ├── flight.py           # chains f1_ingest, runs sql/staging + sql/analytics from this repo
+│       ├── main.py             # chains f1_ingest, runs sql/staging + sql/analytics from this repo
 │       ├── requirements.txt    # pinned duckdb only
 │       └── chart.mmd           # Flight Explainer mermaid chart
 ├── sql/
