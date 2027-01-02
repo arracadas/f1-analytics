@@ -275,7 +275,7 @@ export default function F1RaceResultsDive() {
           {columns.map((col) => (
             <div key={col.label} className="mb-6">
               <h3 className="mb-2 text-xs font-semibold uppercase tracking-widest" style={{ color: theme.muted }}>{col.label}</h3>
-              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(150px, 180px))", gap: 16 }}>
+              <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fill, minmax(140px, 160px))", gap: 16 }}>
                 {col.rows.map(renderCard)}
               </div>
             </div>
