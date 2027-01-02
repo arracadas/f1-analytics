@@ -209,11 +209,11 @@ export default function F1RaceResultsDive() {
     >
       {r.img
         ? (
-          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 120, overflow: "hidden", borderRadius: 2, background: theme.skeleton }}>
+          <span style={{ display: "flex", alignItems: "center", justifyContent: "center", height: 170, overflow: "hidden", margin: "-12px -12px 8px", borderRadius: "2px 2px 0 0", background: theme.skeleton }}>
             <img src={r.img} alt={`Circuit layout: ${r.circuit}`} style={{ maxWidth: "100%", maxHeight: "100%", width: "auto", height: "auto", objectFit: "contain", display: "block" }} />
           </span>
         )
-        : <Skeleton theme={theme} height={120} />}
+        : <Skeleton theme={theme} height={170} />}
       <span className="mt-2 flex items-center justify-between gap-2" style={{ display: "flex" }}>
         <span className="text-xs font-semibold tabular-nums" style={{ color: theme.accent, fontFamily: FONT_MONO }}>R{r.round}</span>
         {r.completed
@@ -283,6 +283,7 @@ export default function F1RaceResultsDive() {
         </SectionState>
       </section>
 
+      <div>
       <section aria-label="Selected race top 10" style={{ position: "sticky", top: 16 }}>
         {roundId === 0 ? (
           <>
@@ -343,6 +344,25 @@ export default function F1RaceResultsDive() {
           </>
         )}
       </section>
+
+      <section aria-label="Solution description" className="mt-8 border-t pt-4" style={{ borderColor: theme.grid }}>
+        <SectionTitle theme={theme}>Solution description</SectionTitle>
+        <p className="text-sm leading-relaxed" style={{ color: theme.text }}>
+          This dashboard is powered by automated data pipelines that connect to a public Formula 1 results
+          API (f1api.dev) and refresh weekly during the season, extracting the latest race results, standings
+          and calendar and loading them into a cloud data warehouse. The data is organized in three layers —
+          raw, staging and analytics: raw keeps the data exactly as it arrives, staging cleans and structures
+          it, and analytics turns it into the ready-to-use tables behind the charts and tables you see here.
+          The whole pipeline was built with AI-assisted code generation.
+        </p>
+        <p className="mt-3 text-sm leading-relaxed" style={{ color: theme.text }}>
+          <strong>Tech stack.</strong> MotherDuck, a cloud data warehouse built on DuckDB, stores and queries
+          the data; small Python jobs handle the data ingestion and transformation; SQL defines the tables;
+          and a React web dashboard renders everything you see on this page. The entire setup runs in the
+          cloud end to end — there are no servers to maintain.
+        </p>
+      </section>
+      </div>
       </div>
     </main>
   );
